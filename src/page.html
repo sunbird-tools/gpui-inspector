@@ -3,51 +3,57 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GPUI Inspector</title>
 <style>
-   :root { --bg: #fff; --fg: #1d1d1f; --dim: #6e6e73; --line: #e5e5ea; --hit: #0a64d8; --element: #1a9a5a; }
+   :root { --bg: #fff; --fg: #1d1d1f; --dim: #6e6e73; --line: #e5e5ea; --hit: #0a64d8; --pick: #eaf2fd; }
    @media (prefers-color-scheme: dark) {
-      :root { --bg: #161618; --fg: #ececee; --dim: #8e8e93; --line: #2c2c2e; --hit: #5aa2ff; --element: #3ccf87; }
+      :root { --bg: #161618; --fg: #ececee; --dim: #8e8e93; --line: #2c2c2e; --hit: #5aa2ff; --pick: #1d2a3d; }
    }
    body { background: var(--bg); color: var(--fg); font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 16px; }
-   h1 { font-size: 14px; margin: 0 0 4px; display: flex; gap: 12px; align-items: center; }
+   h1 { font-size: 14px; margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
    button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+   button.on { border-color: var(--hit); color: var(--hit); }
    #status { color: var(--dim); margin-bottom: 12px; }
-   .row { display: flex; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+   .row { display: flex; gap: 12px; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+   .frozen .row { cursor: pointer; }
+   .frozen .row:hover { background: var(--pick); }
+   .row.picked { background: var(--pick); }
    .name { flex: 1; overflow-wrap: anywhere; }
    .name b { font-weight: 600; }
+   .row.picked .name b { color: var(--hit); }
    .bounds { color: var(--dim); white-space: nowrap; }
-   .row:last-child .name b { color: var(--hit); }
-   #elements .row:last-child .name b { color: var(--element); }
-   h2 { font-size: 12px; color: var(--dim); font-weight: 600; margin: 16px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; }
-   .id { color: var(--dim); }
 </style>
-<h1>GPUI Inspector <button id="rescan" title="Forget the recorded views and redraw Discord, dropping views that went away">Rescan</button><button id="outline" title="Outline the hovered view over Discord">Outline: on</button></h1>
-<div id="status">Move the mouse over Discord.</div>
-<h2>Views</h2>
+<h1>GPUI Inspector
+   <button id="freeze" title="Keep the chain under the mouse (F8 over Discord)">Freeze (F8)</button>
+   <button id="outline" title="Outline the hovered view over Discord">Outline: on</button>
+   <button id="rescan" title="Redraw every view of Discord now">Rescan</button>
+</h1>
+<div id="status">Move the mouse over Discord. Press F8 there to freeze what is under it.</div>
 <div id="views"></div>
-<h2>Elements</h2>
-<div id="elements"></div>
 <script>
    const status = document.getElementById("status");
    const views = document.getElementById("views");
-   const elements = document.getElementById("elements");
+   const freeze = document.getElementById("freeze");
    const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-   const row = (depth, label, b) =>
-      `<div class="row"><span class="name" style="padding-left:${depth * 12}px">${label}</span>` +
-      `<span class="bounds">${b.w.toFixed(0)}×${b.h.toFixed(0)} at ${b.x.toFixed(0)}, ${b.y.toFixed(0)}</span></div>`;
-   // The server keeps the last hover while the mouse is away from Discord, so it can be read here.
+   let shown = "";
+   // The server keeps the last chain while the mouse is away from Discord, so it can be read here.
    function show(hover) {
-      status.textContent = `at ${hover.x.toFixed(0)}, ${hover.y.toFixed(0)}`;
-      views.innerHTML = hover.views.map((node, depth) => {
+      const picked = hover.selected ?? hover.views.length - 1;
+      freeze.textContent = hover.frozen ? "Unfreeze (F8)" : "Freeze (F8)";
+      freeze.classList.toggle("on", hover.frozen);
+      views.classList.toggle("frozen", hover.frozen);
+      status.textContent = hover.frozen
+         ? `Frozen at ${hover.x.toFixed(0)}, ${hover.y.toFixed(0)}. Click a view to outline it in Discord.`
+         : `At ${hover.x.toFixed(0)}, ${hover.y.toFixed(0)}. Press F8 over Discord to freeze.`;
+      const html = hover.views.map((node, depth) => {
          const name = node.name ?? "(no name)";
          const cut = name.lastIndexOf("::");
          const label = cut < 0 ? `<b>${esc(name)}</b>` : `${esc(name.slice(0, cut + 2))}<b>${esc(name.slice(cut + 2))}</b>`;
-         return row(depth, label, node.bounds);
+         const b = node.bounds;
+         return `<div class="row${depth === picked ? " picked" : ""}" data-index="${depth}">` +
+            `<span class="name" style="padding-left:${depth * 12}px">${label}</span>` +
+            `<span class="bounds">${b.w.toFixed(0)}×${b.h.toFixed(0)} at ${b.x.toFixed(0)}, ${b.y.toFixed(0)}</span></div>`;
       }).join("");
-      elements.innerHTML = hover.elements.map((element, depth) => {
-         const id = element.id ? ` <span class="id">#${esc(element.id)}</span>` : "";
-         const name = element.name ? ` ${esc(element.name)}` : "";
-         return row(depth, `<b>${esc(element.role || "element")}</b>${id}${name}`, element.bounds);
-      }).join("") || "<div class=\"row\">none</div>";
+      // Rebuilding unchanged rows would drop the hover under the mouse.
+      if (html !== shown) views.innerHTML = shown = html;
    }
    async function poll() {
       try {
@@ -58,6 +64,11 @@
       }
       setTimeout(poll, 150);
    }
+   views.onclick = event => {
+      const row = event.target.closest(".row");
+      if (row && views.classList.contains("frozen")) fetch(`/select?index=${row.dataset.index}`, { method: "POST" });
+   };
+   freeze.onclick = () => fetch("/freeze", { method: "POST" });
    const outline = document.getElementById("outline");
    outline.onclick = async () => {
       const state = await (await fetch("/outline", { method: "POST" })).text();

@@ -52,36 +52,16 @@ Observed in build gb71ec80 (RVAs for orientation; the DLL finds everything by pa
   view, then to the one painted last: a message list's full-height `LeafView` is painted after
   its `RowView`s and would otherwise cover them.
 
-## Elements inside a view
-
-A view's own content (a message's avatar, name and text inside its `RowView`) is plain elements,
-not views. GPUI's accessibility layer exposes them through UI Automation: about 790 elements in the
-main window, each with a role, bounds that match the view bounds, and the GPUI element id as the
-automation id (`rail-guild`, `sidebar-channel`, `user-panel-mute`,
-`message-content-<message id>`). The overlay thread asks UI Automation for the element chain at
-the mouse (`ElementFromPoint`, then parents up to the window) whenever the mouse moves. It never
-asks from Discord's UI thread, since UI Automation answers by messaging that thread. Element names
-can be message text, so they are only shown, never logged.
-
-Measured on the owner's window: 163 views recorded, 149 named (the rest are mostly zero-size or
-full-window layers, plus the composer). Hovering the server rail reports `gpui_base::root::Root`,
-`discord_desktop::ui::rail::view::RailView`, `discord_desktop::ui::rail::tile_view::RailTileView`.
-
-Not used, and why: Discord's bug-reporter `ElementPicker` only needs a region for a screenshot
-(`picked-element.png`), and GPUI's own inspector is not compiled in (`Div::new` stores no source
-`Location`).
-
-Known limits: the tree is up to about a second old, and the inspector costs Discord a full redraw
-every 700 ms while the mouse is on it. Hooking the view cache's skip would let ordinary frames keep
-the tree current. Element styles and view state are not read yet.
-
 ## Interface
 
 A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs). The prototype
 serves a page on 127.0.0.1:4249 that shows the chain under the mouse, keeping the last one while
 the mouse is away from Discord, and outlines the hovered view over Discord: a click-through,
 topmost, color-keyed layered window on the DLL's own thread, laid over the client area while the
-mouse is on Discord, drawing ancestor views thin, the view thick in blue with a tag of its name
-and size, and the innermost element in green with a tag of its role and id.
+mouse is on Discord, drawing ancestor views thin and the view thick in blue with a tag of its name
+and size. F8 over Discord freezes the chain (the key is polled, not registered, so other apps keep
+F8): the outline and the page keep it while the mouse goes to the browser, and clicking a view in
+the page outlines that one instead. (A UI Automation element layer was tried and dropped on 2026-11-30: the owner wants
+Discord's own views and GPUI elements, not the accessibility tree.)
 Drawing outside GPUI keeps Discord's frames untouched. Planned: the same page as an Inspector tab in Sunbird's DevTools reading `GET /inspect/at?x=&y=` and
 `GET /inspect/tree` from the debug shell.

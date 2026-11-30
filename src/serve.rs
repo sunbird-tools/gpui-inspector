@@ -96,6 +96,19 @@ fn handle(mut stream: TcpStream) -> bool {
          crate::rescan();
          reply(&mut stream, "200 OK", "text/plain", b"rescanning");
       },
+      (Some("POST"), Some("/freeze")) => {
+         let frozen = crate::overlay::toggle_freeze();
+         reply(&mut stream, "200 OK", "text/plain", if frozen { b"frozen" } else { b"live" });
+      },
+      (Some("POST"), Some(path)) if path.starts_with("/select?index=") => {
+         match path["/select?index=".len()..].parse() {
+            Ok(index) => {
+               crate::overlay::select(index);
+               reply(&mut stream, "200 OK", "text/plain", b"selected");
+            },
+            Err(_) => reply(&mut stream, "400 Bad Request", "text/plain", b"bad index"),
+         }
+      },
       (Some("POST"), Some("/outline")) => {
          let on = crate::overlay::toggle();
          reply(&mut stream, "200 OK", "text/plain", if on { b"on" } else { b"off" });

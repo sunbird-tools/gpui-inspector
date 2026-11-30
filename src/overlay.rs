@@ -1,14 +1,17 @@
 //! Tracks what is under the mouse and outlines it over Discord's window: a
 //! click-through layered window on its own thread, laid over the client area
-//! while the mouse is on Discord. The view's ancestors get thin lines, the view
-//! a thick blue one with its name and size in a tag above, and the innermost
-//! UI Automation element a green one with its role and id in a tag below.
+//! while the mouse is on Discord. The view's ancestors get thin lines, and the
+//! view a thick blue one with its name and size in a tag above.
+//!
+//! F8 over Discord freezes it: the outline and `/hover` keep that chain while
+//! the mouse goes elsewhere, and the page can pick which of its views to
+//! outline. F8 again, or the page, unfreezes it. The key is read, not
+//! registered, so other apps still get F8.
 //!
 //! Drawing outside GPUI keeps Discord's frames untouched. Everything painted in
 //! [`KEY`] is see-through.
 
 use std::{
-   cell::RefCell,
    ffi::c_void,
    sync::{
       Mutex,
@@ -29,10 +32,6 @@ use crate::{
       Bounds,
       Node,
    },
-   uia::{
-      Element,
-      Uia,
-   },
    win,
 };
 
@@ -40,7 +39,6 @@ use crate::{
 const KEY: u32 = rgb(255, 0, 255);
 const VIEW: u32 = rgb(60, 140, 255);
 const ANCESTOR: u32 = rgb(150, 160, 190);
-const ELEMENT: u32 = rgb(40, 190, 110);
 const TAG_TEXT: u32 = rgb(255, 255, 255);
 const TICK_MS: u32 = 30;
 /// How often the tree is redrawn in full while the mouse is on Discord, so
@@ -53,15 +51,10 @@ static ON: AtomicBool = AtomicBool::new(true);
 static STOP: AtomicBool = AtomicBool::new(false);
 static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 static LATEST: Mutex<Option<Hover>> = Mutex::new(None);
-
-thread_local! {
-   /// The overlay thread's UI Automation client and the last point it asked
-   /// about, with the answer.
-   static UIA: RefCell<(Option<Uia>, Option<Asked>)> = const { RefCell::new((None, None)) };
-}
-
-/// A screen point and the elements UI Automation found there.
-type Asked = ((i32, i32), Vec<Element>);
+static FROZEN: AtomicBool = AtomicBool::new(false);
+/// The view the page picked in the frozen chain, by index.
+static SELECTED: Mutex<Option<usize>> = Mutex::new(None);
+const VK_F8: i32 = 0x77;
 
 /// What is under the mouse, as `/hover` returns it.
 #[derive(Clone, Serialize)]
@@ -70,15 +63,31 @@ pub struct Hover {
    pub y:        f32,
    /// The views, outermost first.
    pub views:    Vec<Node>,
-   /// The UI Automation elements, outermost first.
-   pub elements: Vec<Element>,
+   pub frozen:   bool,
+   /// The outlined view, by index into `views`, when not the innermost.
+   pub selected: Option<usize>,
    #[serde(skip)]
    cursor:       win::Cursor,
 }
 
-/// The last thing the mouse was over in Discord.
+/// The last thing the mouse was over in Discord, or the frozen one.
 pub fn latest() -> Option<Hover> {
-   LATEST.lock().unwrap_or_else(PoisonError::into_inner).clone()
+   let mut hover = LATEST.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
+   hover.frozen = FROZEN.load(Ordering::Relaxed);
+   hover.selected = *SELECTED.lock().unwrap_or_else(PoisonError::into_inner);
+   Some(hover)
+}
+
+/// Freezes or unfreezes the chain under the mouse, and returns whether it is
+/// now frozen.
+pub fn toggle_freeze() -> bool {
+   *SELECTED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+   !FROZEN.fetch_xor(true, Ordering::Relaxed)
+}
+
+/// Outlines the view at `index` of the frozen chain.
+pub fn select(index: usize) {
+   *SELECTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(index);
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -93,7 +102,6 @@ struct Shown {
    ancestors: Vec<Rect>,
    view:      Rect,
    tag:       Vec<u16>,
-   element:   Option<(Rect, Vec<u16>)>,
 }
 
 #[repr(C)]
@@ -182,6 +190,7 @@ unsafe extern "system" {
    fn EndPaint(hwnd: *mut c_void, paint: *const Paint) -> i32;
    fn FillRect(hdc: *mut c_void, rect: *const Rect, brush: *mut c_void) -> i32;
    fn FrameRect(hdc: *mut c_void, rect: *const Rect, brush: *mut c_void) -> i32;
+   fn GetAsyncKeyState(key: i32) -> i16;
 }
 
 #[link(name = "gdi32")]
@@ -232,35 +241,15 @@ fn physical(b: Bounds, scale: f32) -> Rect {
    }
 }
 
-/// What is under the mouse now, asking UI Automation again only when the
-/// mouse moved.
+/// What is under the mouse now.
 fn track() -> Option<Hover> {
    let (cursor, views) = serve::under_cursor()?;
-   #[expect(clippy::cast_possible_truncation, reason = "on-screen pixel coordinates")]
-   let point = (
-      cursor.left + (cursor.x * cursor.scale).round() as i32,
-      cursor.top + (cursor.y * cursor.scale).round() as i32,
-   );
-   let elements = UIA.with_borrow_mut(|(uia, last)| {
-      if let Some((at, elements)) = last
-         && *at == point
-      {
-         return elements.clone();
-      }
-      if uia.is_none() {
-         *uia = Uia::new();
-      }
-      let elements = uia.as_ref().map_or_else(Vec::new, |uia| {
-         uia.at(point.0, point.1, cursor.left, cursor.top, cursor.scale)
-      });
-      *last = Some((point, elements.clone()));
-      elements
-   });
    Some(Hover {
       x: cursor.x,
       y: cursor.y,
       views,
-      elements,
+      frozen: false,
+      selected: None,
       cursor,
    })
 }
@@ -268,7 +257,8 @@ fn track() -> Option<Hover> {
 /// What to draw for `hover`.
 fn shown(hover: &Hover) -> Option<Shown> {
    let cursor = &hover.cursor;
-   let (view, ancestors) = hover.views.split_last()?;
+   let end = hover.selected.map_or(hover.views.len(), |at| at + 1).min(hover.views.len());
+   let (view, ancestors) = hover.views[..end].split_last()?;
    #[expect(clippy::cast_possible_truncation, reason = "on-screen pixel sizes")]
    let at = Rect {
       left:   cursor.left,
@@ -280,18 +270,12 @@ fn shown(hover: &Hover) -> Option<Shown> {
       let plain = name.split('<').next().unwrap_or(name);
       plain.rsplit("::").next().unwrap_or(plain)
    });
-   let element = hover.elements.last().map(|element| {
-      let id = if element.id.is_empty() { String::new() } else { format!(" #{}", element.id) };
-      let tag = format!("{}{id}  {:.0}×{:.0}", element.role, element.bounds.w, element.bounds.h);
-      (physical(element.bounds, cursor.scale), tag.encode_utf16().collect())
-   });
    Some(Shown {
       at,
       // The root fills the window, so its outline would only frame the edges.
       ancestors: ancestors.iter().skip(1).map(|node| physical(node.bounds, cursor.scale)).collect(),
       view: physical(view.bounds, cursor.scale),
       tag: format!("{short}  {:.0}×{:.0}", view.bounds.w, view.bounds.h).encode_utf16().collect(),
-      element,
    })
 }
 
@@ -332,17 +316,30 @@ fn tick(hwnd: *mut c_void) {
    }
    thread_local! {
       static RESCANNED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+      static F8_DOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
    }
-   let now = std::time::Instant::now();
-   if win::cursor().is_some() && RESCANNED.get().is_none_or(|at| now - at > RESCAN) {
-      RESCANNED.set(Some(now));
-      crate::rescan();
+   let over_discord = win::cursor().is_some();
+   // SAFETY: a plain key-state read.
+   let f8 = unsafe { GetAsyncKeyState(VK_F8) } < 0;
+   if f8 && !F8_DOWN.replace(f8) && (over_discord || FROZEN.load(Ordering::Relaxed)) {
+      toggle_freeze();
    }
-   let hover = std::panic::catch_unwind(track).ok().flatten();
+   F8_DOWN.set(f8);
+   let hover = if FROZEN.load(Ordering::Relaxed) {
+      latest()
+   } else {
+      let now = std::time::Instant::now();
+      if over_discord && RESCANNED.get().is_none_or(|at| now - at > RESCAN) {
+         RESCANNED.set(Some(now));
+         crate::rescan();
+      }
+      let hover = std::panic::catch_unwind(track).ok().flatten();
+      if hover.is_some() {
+         LATEST.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&hover);
+      }
+      hover
+   };
    let wanted = hover.as_ref().filter(|_| ON.load(Ordering::Relaxed)).and_then(shown);
-   if hover.is_some() {
-      *LATEST.lock().unwrap_or_else(PoisonError::into_inner) = hover;
-   }
    let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
    if *shown == wanted {
       return;
@@ -450,25 +447,6 @@ fn paint(hwnd: *mut c_void) {
          SetBkMode(hdc, TRANSPARENT);
          SetTextColor(hdc, TAG_TEXT);
          TextOutW(hdc, tag.left + 6, tag.top + 2, shown.tag.as_ptr(), len);
-         if let Some((rect, text)) = &shown.element {
-            let green = CreateSolidBrush(ELEMENT);
-            thick(hdc, *rect, green);
-            let len = i32::try_from(text.len()).unwrap_or(0);
-            GetTextExtentPoint32W(hdc, text.as_ptr(), len, &raw mut size);
-            let (w, h) = (size[0] + 12, size[1] + 4);
-            // Below the element, or inside its bottom at the window's bottom.
-            let window_h = shown.at.bottom - shown.at.top;
-            let top = if rect.bottom + h <= window_h { rect.bottom } else { rect.bottom - h };
-            let tag = Rect {
-               left: rect.left,
-               top,
-               right: rect.left + w,
-               bottom: top + h,
-            };
-            FillRect(hdc, &raw const tag, green);
-            TextOutW(hdc, tag.left + 6, tag.top + 2, text.as_ptr(), len);
-            DeleteObject(green);
-         }
          SelectObject(hdc, old);
          DeleteObject(font);
          DeleteObject(view);
