@@ -14,33 +14,50 @@ already has the loopback server, the token, and the DevTools window; and its rul
 locators in `crates/sigs`. The Sunbird side would be a dependency and a few lines of glue, which
 this repo writes down for whoever owns Sunbird rather than committing there.
 
-For the first prototype only, a standalone DLL injected with `phoenix-inject` into a Discord
-started without Sunbird, so nothing in Sunbird has to change to prove the mapping works.
+The prototype is a standalone DLL that `inject` loads into the running Desktop Phoenix (no
+restart, so the owner's session stays as it is) and unloads again with `inject --eject`. It
+carries its own copy of Sunbird's hook crate, which is fine only because it hooks functions
+Sunbird leaves alone.
 
-## Hover to element to view
+## Hover to view
 
-Observed in build gb71ec80:
+Observed in build gb71ec80 (RVAs for orientation; the DLL finds everything by pattern):
 
-- GPUI passes `type_name::<V>()` to its entity-update helper (1,758 view names).
-- Per-view render entries exist (PanelView at RVA 0x454d9c0), reached through closure vtables
-  given to a shared function with 1,276 callers.
-- Discord ships its own bug-reporter element picker
-  (`discord_desktop_devtools::nav::bug_reporter::picker::ElementPicker`, with
-  `features_ui::element_picker::PickerOutline` and `platform::render_highlight::Overlay`).
-- `Div::new` does not store a source `Location`, so GPUI's own inspector (which records
-  `file:line` per element) is not compiled in.
+- GPUI prepaints views through one shared function (RVA 0x8b47020, the "1,276 callers" function).
+  Its arguments carry the view's `EntityId` (`edx` generation, `r8d` slot), a pointer to its
+  layout bounds (argument 5, four `f32` in window logical pixels), the view (argument 7) and the
+  window (argument 12). Sunbird's `observe` stub on its entry records each visit.
+- It makes exactly one `call rel32` to the per-view prepaint (RVA 0xb017e80, call at 0x8b471d6).
+  A view's child views only enter while that call runs, so wrapping it gives exact nesting.
+- The view argument has three shapes, and each yields `type_name::<V>()`:
+  `{fn, data}` where `fn` stores a literal name into the `AnyView` it builds (`lea`, `mov
+  [rsi+28h]`, `mov [rsi+30h], len`); `{fn, data}` where `fn` copies an existing `AnyView`, which
+  sits 8 bytes into `data` with its name at +0x28/+0x30; and `{&AnyView, ..}` from a third caller,
+  where the `AnyView` starts with the same entity id. Names are also remembered per entity.
+- Discord's GPUI fork (`gpui-pre`, with `discord_cached_views`) skips clean views above the shared
+  function, so a frame only visits the path to whatever changed. The recorder keeps each view's
+  previous children and swaps in the ones that came again. A rescan clears the tree and posts
+  `WM_SETTINGCHANGE("ImmersiveColorSet")` to Discord's windows, which makes GPUI redraw every view
+  (about 180 visits for the main window).
+- Hit test: of the roots holding the point, the one painted last (popovers and menus are roots
+  of their own), then the deepest chain under it, later-painted winning ties.
 
-Plan, in order of preference:
+Measured on the owner's window: 163 views recorded, 149 named (the rest are mostly zero-size or
+full-window layers, plus the composer). Hovering the server rail reports `gpui_base::root::Root`,
+`discord_desktop::ui::rail::view::RailView`, `discord_desktop::ui::rail::tile_view::RailTileView`.
 
-1. Reverse the ElementPicker: if it already hit-tests the element under the cursor, call it.
-2. Otherwise record each frame's views as GPUI lays them out: name (from the update helper),
-   entity id, and bounds (from the view element's prepaint), nested by call order. A hit test is
-   the deepest recorded view whose bounds hold the point; its chain is the ancestry.
-3. Element detail (id, style) from `Div::id` and the hitboxes GPUI registers during prepaint.
+Not used, and why: Discord's bug-reporter `ElementPicker` only needs a region for a screenshot
+(`picked-element.png`), and GPUI's own inspector is not compiled in (`Div::new` stores no source
+`Location`).
+
+Known limits: a view that goes away stays in the tree until a rescan, since nothing reports the
+cache dropping a child. Hooking the cache's skip would fix that. Element ids, styles and view state
+are not read yet.
 
 ## Interface
 
-A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs). A hover mode
-outlines the hovered view in Discord's window and shows its chain, bounds, id and state in the
-DevTools Inspector tab. The page reads `GET /inspect/at?x=&y=` and `GET /inspect/tree` from the
-debug shell.
+A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs). The prototype
+serves a page on 127.0.0.1:4249 that shows the chain under the mouse, keeping the last one while
+the mouse is away from Discord. Planned: an outline over the hovered view in Discord's window, and
+the same page as an Inspector tab in Sunbird's DevTools reading `GET /inspect/at?x=&y=` and
+`GET /inspect/tree` from the debug shell.
