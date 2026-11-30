@@ -4,9 +4,10 @@
 //! entity id, its layout bounds, the view and the window, and makes one call to
 //! the per-view prepaint, inside which the view's children enter. Observing the
 //! shared function's entry and wrapping that one call records each window's
-//! view tree, and `serve` answers which views are under the mouse on
-//! 127.0.0.1:4249.
+//! view tree; `overlay` outlines the view under the mouse over Discord, and
+//! `serve` lists its chain on 127.0.0.1:4249.
 
+mod overlay;
 mod serve;
 mod tree;
 mod win;
@@ -303,8 +304,10 @@ fn run() {
       Ok(listener) => {
          match install() {
             Ok(()) => {
+               let overlay = overlay::start(MODULE.load(Ordering::Acquire));
                rescan();
                serve::run(&listener);
+               overlay::stop(overlay);
             },
             Err(err) => win::log(&format!("not installed: {err}")),
          }

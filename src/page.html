@@ -17,7 +17,7 @@
    .bounds { color: var(--dim); white-space: nowrap; }
    .row:last-child .name b { color: var(--hit); }
 </style>
-<h1>GPUI Inspector <button id="rescan" title="Forget the recorded views and redraw Discord, dropping views that went away">Rescan</button></h1>
+<h1>GPUI Inspector <button id="rescan" title="Forget the recorded views and redraw Discord, dropping views that went away">Rescan</button><button id="outline" title="Outline the hovered view over Discord">Outline: on</button></h1>
 <div id="status">Move the mouse over Discord.</div>
 <div id="chain"></div>
 <script>
@@ -45,6 +45,11 @@
       }
       setTimeout(poll, 150);
    }
+   const outline = document.getElementById("outline");
+   outline.onclick = async () => {
+      const state = await (await fetch("/outline", { method: "POST" })).text();
+      outline.textContent = `Outline: ${state}`;
+   };
    document.getElementById("rescan").onclick = () => fetch("/rescan", { method: "POST" });
    poll();
 </script>

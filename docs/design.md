@@ -58,6 +58,8 @@ are not read yet.
 
 A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs). The prototype
 serves a page on 127.0.0.1:4249 that shows the chain under the mouse, keeping the last one while
-the mouse is away from Discord. Planned: an outline over the hovered view in Discord's window, and
-the same page as an Inspector tab in Sunbird's DevTools reading `GET /inspect/at?x=&y=` and
+the mouse is away from Discord, and outlines the hovered view over Discord: a click-through,
+topmost, color-keyed layered window on the DLL's own thread, laid over the client area while the
+mouse is on Discord, drawing ancestors thin, the view thick, and a tag with its name and size.
+Drawing outside GPUI keeps Discord's frames untouched. Planned: the same page as an Inspector tab in Sunbird's DevTools reading `GET /inspect/at?x=&y=` and
 `GET /inspect/tree` from the debug shell.

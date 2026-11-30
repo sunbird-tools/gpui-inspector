@@ -35,9 +35,18 @@ struct Hover {
    chain: Vec<Node>,
 }
 
-/// The views under the mouse, in the window it is over: the one whose
-/// outermost view fills the client area.
 fn hover() -> Option<Hover> {
+   let (cursor, chain) = under_cursor()?;
+   Some(Hover {
+      x: cursor.x,
+      y: cursor.y,
+      chain,
+   })
+}
+
+/// The views under the mouse, outermost first, in the window it is over: the
+/// one whose outermost view fills the client area.
+pub fn under_cursor() -> Option<(win::Cursor, Vec<Node>)> {
    let cursor = win::cursor()?;
    let fills = |node: &Node| {
       (node.bounds.w - cursor.width).abs() < 2.0 && (node.bounds.h - cursor.height).abs() < 2.0
@@ -56,11 +65,7 @@ fn hover() -> Option<Hover> {
                .collect()
          })
    })?;
-   Some(Hover {
-      x: cursor.x,
-      y: cursor.y,
-      chain,
-   })
+   Some((cursor, chain))
 }
 
 /// Each window's view tree.
@@ -106,6 +111,10 @@ fn handle(mut stream: TcpStream) -> bool {
       (Some("POST"), Some("/rescan")) => {
          crate::rescan();
          reply(&mut stream, "200 OK", "text/plain", b"rescanning");
+      },
+      (Some("POST"), Some("/outline")) => {
+         let on = crate::overlay::toggle();
+         reply(&mut stream, "200 OK", "text/plain", if on { b"on" } else { b"off" });
       },
       (Some("POST"), Some("/quit")) => {
          reply(&mut stream, "200 OK", "text/plain", b"unloading");

@@ -74,6 +74,11 @@ pub struct Cursor {
    /// The client area, in logical pixels.
    pub width:  f32,
    pub height: f32,
+   /// Physical pixels per logical pixel.
+   pub scale:  f32,
+   /// The client area's top left on screen, in physical pixels.
+   pub left:   i32,
+   pub top:    i32,
 }
 
 pub fn cursor() -> Option<Cursor> {
@@ -91,6 +96,7 @@ pub fn cursor() -> Option<Cursor> {
       if hwnd.is_null() || pid != GetCurrentProcessId() {
          return None;
       }
+      let screen = point;
       let mut rect = Rect::default();
       if ScreenToClient(hwnd, &raw mut point) == 0 || GetClientRect(hwnd, &raw mut rect) == 0 {
          return None;
@@ -103,6 +109,9 @@ pub fn cursor() -> Option<Cursor> {
          y:      point.y as f32 / scale,
          width:  (rect.right - rect.left) as f32 / scale,
          height: (rect.bottom - rect.top) as f32 / scale,
+         scale,
+         left: screen.x - point.x,
+         top: screen.y - point.y,
       })
    }
 }
