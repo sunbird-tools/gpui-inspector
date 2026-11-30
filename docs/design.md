@@ -52,6 +52,19 @@ Observed in build gb71ec80 (RVAs for orientation; the DLL finds everything by pa
   view, then to the one painted last: a message list's full-height `LeafView` is painted after
   its `RowView`s and would otherwise cover them.
 
+## Divs with element ids
+
+A view's own content (a message's header, text and reactions inside its `RowView`) is elements,
+not views. Every div is prepainted by one function (`Drawable<Div>::prepaint`, shared with
+`Stateful<Div>`, RVA 0x84467a0), reached only through two element vtables. It is found as the one
+function loading "must call request_layout before prepaint" that also checks a div's element id
+(`cmp byte [interactivity+0x390], 0xFF`), and both vtable slots are pointed at a wrapper, so no code
+is patched that Sunbird's own `Div::id` hook could share. The div's boxed `Interactivity` is at
+wrapper+0x88 and its `ElementId` at +0x390 (tag 2 a name, 5 a name and a number, 1 a number;
+names are `SharedString`s, tag 0x18 static or 0x19 `Arc<str>`). After prepaint the wrapper holds
+the div's bounds at +0x28. Divs with an id join the tree inside the view or div being prepainted.
+Locating the function scans the code twice and takes about 25 s after loading.
+
 ## Interface
 
 A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs). The prototype
