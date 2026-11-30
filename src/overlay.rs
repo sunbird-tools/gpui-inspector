@@ -1,7 +1,8 @@
 //! Tracks what is under the mouse and outlines it over Discord's window: a
 //! click-through layered window on its own thread, laid over the client area
-//! while the mouse is on Discord. The view's ancestors get thin lines, and the
-//! view a thick blue one with its name and size in a tag above.
+//! while the mouse is on Discord. The view gets a thick blue frame with its
+//! name and size in a tag above, and each view around it a thin frame in its
+//! own color with its name in a tag at its top left.
 //!
 //! F8 over Discord freezes it: the outline and `/hover` keep that chain while
 //! the mouse goes elsewhere, and the page can pick which of its views to
@@ -38,7 +39,15 @@ use crate::{
 /// Magenta, which the outline colors avoid.
 const KEY: u32 = rgb(255, 0, 255);
 const VIEW: u32 = rgb(60, 140, 255);
-const ANCESTOR: u32 = rgb(150, 160, 190);
+/// Ancestor colors, innermost first; none is the key color.
+const ANCESTORS: [u32; 6] = [
+   rgb(255, 149, 0),
+   rgb(175, 82, 222),
+   rgb(48, 176, 199),
+   rgb(52, 170, 89),
+   rgb(230, 60, 50),
+   rgb(176, 128, 0),
+];
 const TAG_TEXT: u32 = rgb(255, 255, 255);
 const TICK_MS: u32 = 30;
 /// How often the tree is redrawn in full while the mouse is on Discord, so
@@ -99,7 +108,8 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
 struct Shown {
    /// Where the window sits on screen: the client area it covers.
    at:        Rect,
-   ancestors: Vec<Rect>,
+   /// Innermost first, with their tags.
+   ancestors: Vec<(Rect, Vec<u16>)>,
    view:      Rect,
    tag:       Vec<u16>,
 }
@@ -266,16 +276,25 @@ fn shown(hover: &Hover) -> Option<Shown> {
       right:  cursor.left + (cursor.width * cursor.scale).round() as i32,
       bottom: cursor.top + (cursor.height * cursor.scale).round() as i32,
    };
-   let short = view.name.map_or("(no name)", |name| {
-      let plain = name.split('<').next().unwrap_or(name);
-      plain.rsplit("::").next().unwrap_or(plain)
-   });
+   let short = |node: &Node| {
+      node.name.map_or("(no name)", |name| {
+         let plain = name.split('<').next().unwrap_or(name);
+         plain.rsplit("::").next().unwrap_or(plain)
+      })
+   };
    Some(Shown {
       at,
       // The root fills the window, so its outline would only frame the edges.
-      ancestors: ancestors.iter().skip(1).map(|node| physical(node.bounds, cursor.scale)).collect(),
+      ancestors: ancestors
+         .iter()
+         .skip(1)
+         .rev()
+         .map(|node| (physical(node.bounds, cursor.scale), short(node).encode_utf16().collect()))
+         .collect(),
       view: physical(view.bounds, cursor.scale),
-      tag: format!("{short}  {:.0}×{:.0}", view.bounds.w, view.bounds.h).encode_utf16().collect(),
+      tag: format!("{}  {:.0}×{:.0}", short(view), view.bounds.w, view.bounds.h)
+         .encode_utf16()
+         .collect(),
    })
 }
 
@@ -365,6 +384,51 @@ fn tick(hwnd: *mut c_void) {
    *shown = wanted;
 }
 
+/// A tag's size around `text` in the selected font.
+///
+/// # Safety
+///
+/// `hdc` is a live device context.
+unsafe fn text_size(hdc: *mut c_void, text: &[u16]) -> (i32, i32) {
+   let mut size = [0i32; 2];
+   let len = i32::try_from(text.len()).unwrap_or(0);
+   // SAFETY: forwarded from the caller; `text` is `len` units long.
+   unsafe { GetTextExtentPoint32W(hdc, text.as_ptr(), len, &raw mut size) };
+   (size[0] + 10, size[1] + 2)
+}
+
+/// A `w` by `h` tag at `(x, y)`, moved right past any tag already placed
+/// there, since nested views often share a corner.
+fn free_spot(placed: &[Rect], x: i32, y: i32, w: i32, h: i32) -> Rect {
+   let mut tag = Rect {
+      left:   x,
+      top:    y,
+      right:  x + w,
+      bottom: y + h,
+   };
+   while let Some(hit) = placed.iter().find(|other| {
+      tag.left < other.right && other.left < tag.right && tag.top < other.bottom && other.top < tag.bottom
+   }) {
+      tag.left = hit.right + 2;
+      tag.right = tag.left + w;
+   }
+   tag
+}
+
+/// Fills `tag` with `brush` and writes `text` in it.
+///
+/// # Safety
+///
+/// `hdc` is a live device context and `brush` a live brush.
+unsafe fn draw_tag(hdc: *mut c_void, tag: Rect, text: &[u16], brush: *mut c_void) {
+   let len = i32::try_from(text.len()).unwrap_or(0);
+   // SAFETY: forwarded from the caller; `text` is `len` units long.
+   unsafe {
+      FillRect(hdc, &raw const tag, brush);
+      TextOutW(hdc, tag.left + 5, tag.top + 1, text.as_ptr(), len);
+   }
+}
+
 /// A two-pixel frame inside `rect`.
 ///
 /// # Safety
@@ -405,50 +469,52 @@ fn paint(hwnd: *mut c_void) {
       FillRect(hdc, &raw const ps.rect, key);
       DeleteObject(key);
       if let Some(shown) = shown {
-         let ancestor = CreateSolidBrush(ANCESTOR);
-         for rect in &shown.ancestors {
-            FrameRect(hdc, rect, ancestor);
-         }
-         DeleteObject(ancestor);
-         let view = CreateSolidBrush(VIEW);
-         thick(hdc, shown.view, view);
          // Anti-aliased text would fringe in the key color.
          let face = wide("Segoe UI");
-         let font = CreateFontW(
-            -16,
-            0,
-            0,
-            0,
-            FW_SEMIBOLD,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            NONANTIALIASED_QUALITY,
-            0,
-            face.as_ptr(),
-         );
-         let old = SelectObject(hdc, font);
-         let len = i32::try_from(shown.tag.len()).unwrap_or(0);
-         let mut size = [0i32; 2];
-         GetTextExtentPoint32W(hdc, shown.tag.as_ptr(), len, &raw mut size);
-         let (w, h) = (size[0] + 12, size[1] + 4);
-         // Above the view, or inside its top when it touches the window's top.
-         let top = if shown.view.top >= h { shown.view.top - h } else { shown.view.top };
-         let tag = Rect {
-            left: shown.view.left,
-            top,
-            right: shown.view.left + w,
-            bottom: top + h,
+         let font = |height: i32| {
+            CreateFontW(
+               height,
+               0,
+               0,
+               0,
+               FW_SEMIBOLD,
+               0,
+               0,
+               0,
+               0,
+               0,
+               0,
+               NONANTIALIASED_QUALITY,
+               0,
+               face.as_ptr(),
+            )
          };
-         FillRect(hdc, &raw const tag, view);
+         let (big, small) = (font(-16), font(-13));
          SetBkMode(hdc, TRANSPARENT);
          SetTextColor(hdc, TAG_TEXT);
-         TextOutW(hdc, tag.left + 6, tag.top + 2, shown.tag.as_ptr(), len);
+         let mut placed = Vec::new();
+         let view = CreateSolidBrush(VIEW);
+         thick(hdc, shown.view, view);
+         let old = SelectObject(hdc, big);
+         let (w, h) = text_size(hdc, &shown.tag);
+         // Above the view, or inside its top when it touches the window's top.
+         let top = if shown.view.top >= h { shown.view.top - h } else { shown.view.top };
+         let tag = free_spot(&placed, shown.view.left, top, w, h);
+         draw_tag(hdc, tag, &shown.tag, view);
+         placed.push(tag);
+         SelectObject(hdc, small);
+         for (at, (rect, text)) in shown.ancestors.iter().enumerate() {
+            let brush = CreateSolidBrush(ANCESTORS[at % ANCESTORS.len()]);
+            FrameRect(hdc, rect, brush);
+            let (w, h) = text_size(hdc, text);
+            let tag = free_spot(&placed, rect.left, rect.top, w, h);
+            draw_tag(hdc, tag, text, brush);
+            placed.push(tag);
+            DeleteObject(brush);
+         }
          SelectObject(hdc, old);
-         DeleteObject(font);
+         DeleteObject(big);
+         DeleteObject(small);
          DeleteObject(view);
       }
       EndPaint(hwnd, &raw const ps);
@@ -526,4 +592,20 @@ pub fn start(module: usize) -> JoinHandle<()> {
 pub fn stop(thread: JoinHandle<()>) {
    STOP.store(true, Ordering::Relaxed);
    let _ = thread.join();
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   #[test]
+   fn tags_sharing_a_corner_line_up() {
+      let first = free_spot(&[], 10, 20, 50, 15);
+      let second = free_spot(&[first], 10, 20, 30, 15);
+      let third = free_spot(&[first, second], 10, 20, 40, 15);
+      assert_eq!((second.left, second.right), (62, 92));
+      assert_eq!((third.left, third.right), (94, 134));
+      // A tag lower down keeps its place.
+      assert_eq!(free_spot(&[first, second], 10, 40, 40, 15).left, 10);
+   }
 }

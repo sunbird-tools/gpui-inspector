@@ -58,8 +58,9 @@ A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs)
 serves a page on 127.0.0.1:4249 that shows the chain under the mouse, keeping the last one while
 the mouse is away from Discord, and outlines the hovered view over Discord: a click-through,
 topmost, color-keyed layered window on the DLL's own thread, laid over the client area while the
-mouse is on Discord, drawing ancestor views thin and the view thick in blue with a tag of its name
-and size. F8 over Discord freezes the chain (the key is polled, not registered, so other apps keep
+mouse is on Discord, drawing the view thick in blue with a tag of its name and size, and each view
+around it (all but the window's root) thin in its own color with its name tagged at its top left,
+tags sharing a corner lined up side by side. F8 over Discord freezes the chain (the key is polled, not registered, so other apps keep
 F8): the outline and the page keep it while the mouse goes to the browser, and clicking a view in
 the page outlines that one instead. (A UI Automation element layer was tried and dropped on 2026-11-30: the owner wants
 Discord's own views and GPUI elements, not the accessibility tree.)
