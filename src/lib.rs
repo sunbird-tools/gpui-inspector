@@ -292,11 +292,11 @@ fn uninstall() {
    }
 }
 
-/// Forgets the recorded views and has GPUI redraw every view, so the tree
-/// starts over complete.
+/// Has GPUI redraw every view, so the next frame replaces the tree with a
+/// complete one.
 pub fn rescan() {
-   recorder(Recorder::clear);
    win::refresh_windows();
+   recorder(|rec| rec.expect_full(Instant::now()));
 }
 
 fn run() {
@@ -305,8 +305,8 @@ fn run() {
       Ok(listener) => {
          match install() {
             Ok(()) => {
-               let overlay = overlay::start(MODULE.load(Ordering::Acquire));
                rescan();
+               let overlay = overlay::start(MODULE.load(Ordering::Acquire));
                serve::run(&listener);
                overlay::stop(overlay);
             },

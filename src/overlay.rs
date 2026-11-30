@@ -43,6 +43,11 @@ const ANCESTOR: u32 = rgb(150, 160, 190);
 const ELEMENT: u32 = rgb(40, 190, 110);
 const TAG_TEXT: u32 = rgb(255, 255, 255);
 const TICK_MS: u32 = 30;
+/// How often the tree is redrawn in full while the mouse is on Discord, so
+/// views that moved or appeared since show up.
+// ponytail: a full redraw is the price of a correct tree; hooking the view
+// cache's skip would make ordinary frames enough.
+const RESCAN: std::time::Duration = std::time::Duration::from_millis(700);
 
 static ON: AtomicBool = AtomicBool::new(true);
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -324,6 +329,14 @@ fn tick(hwnd: *mut c_void) {
       // SAFETY: `hwnd` is this thread's live window.
       unsafe { DestroyWindow(hwnd) };
       return;
+   }
+   thread_local! {
+      static RESCANNED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+   }
+   let now = std::time::Instant::now();
+   if win::cursor().is_some() && RESCANNED.get().is_none_or(|at| now - at > RESCAN) {
+      RESCANNED.set(Some(now));
+      crate::rescan();
    }
    let hover = std::panic::catch_unwind(track).ok().flatten();
    let wanted = hover.as_ref().filter(|_| ON.load(Ordering::Relaxed)).and_then(shown);

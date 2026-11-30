@@ -35,12 +35,17 @@ Observed in build gb71ec80 (RVAs for orientation; the DLL finds everything by pa
   sits 8 bytes into `data` with its name at +0x28/+0x30; and `{&AnyView, ..}` from a third caller,
   where the `AnyView` starts with the same entity id. Names are also remembered per entity.
 - Discord's GPUI fork (`gpui-pre`, with `discord_cached_views`) skips clean views above the shared
-  function, so a frame only visits the path to whatever changed. The recorder keeps each view's
-  previous children and swaps in the ones that came again. A rescan clears the tree and posts
-  `WM_SETTINGCHANGE("ImmersiveColorSet")` to Discord's windows, which makes GPUI redraw every view
-  (about 180 visits for the main window).
+  function, so an ordinary frame only visits the path to whatever changed, and piecing those
+  together left views where they were before they moved (scrolled rows, duplicated
+  `MessagesView`s). So the tree only comes from full redraws: `WM_SETTINGCHANGE("ImmersiveColorSet")`
+  sent to Discord's `Zed::Window`s makes GPUI redraw every view, 200 to 300 ms later (measured,
+  about 160 views for the main window), and the largest frame within 500 ms of the request
+  replaces the tree once that window is over. The overlay asks again every 700 ms while the mouse
+  is on Discord. Frames split only while no view's prepaint runs, when the first view comes again
+  or after a 4 ms pause. GPUI draws nothing while Discord is covered, so the tree only fills in
+  once Discord is visible.
 - Hit test: of the roots holding the point, the one painted last (popovers and menus are roots
-  of their own), then the deepest chain under it. Equally deep chains go to the smaller innermost
+  of their own), skipping empty layers as large as the window, then the deepest chain under it. Equally deep chains go to the smaller innermost
   view, then to the one painted last: a message list's full-height `LeafView` is painted after
   its `RowView`s and would otherwise cover them.
 
@@ -63,9 +68,9 @@ Not used, and why: Discord's bug-reporter `ElementPicker` only needs a region fo
 (`picked-element.png`), and GPUI's own inspector is not compiled in (`Div::new` stores no source
 `Location`).
 
-Known limits: a view that goes away stays in the tree until a rescan, since nothing reports the
-cache dropping a child. Hooking the cache's skip would fix that. Element styles and view state are
-not read yet.
+Known limits: the tree is up to about a second old, and the inspector costs Discord a full redraw
+every 700 ms while the mouse is on it. Hooking the view cache's skip would let ordinary frames keep
+the tree current. Element styles and view state are not read yet.
 
 ## Interface
 

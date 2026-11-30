@@ -45,7 +45,16 @@ unsafe extern "system" {
    fn GetClientRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
    fn GetDpiForWindow(hwnd: *mut c_void) -> u32;
    fn EnumWindows(callback: extern "system" fn(*mut c_void, isize) -> i32, param: isize) -> i32;
-   fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+   fn SendMessageTimeoutW(
+      hwnd: *mut c_void,
+      msg: u32,
+      wparam: usize,
+      lparam: isize,
+      flags: u32,
+      ms: u32,
+      result: *mut usize,
+   ) -> isize;
+   fn GetClassNameW(hwnd: *mut c_void, name: *mut u16, len: i32) -> i32;
 }
 
 /// Reads a word without faulting on unmapped memory.
@@ -117,26 +126,38 @@ pub fn cursor() -> Option<Cursor> {
    }
 }
 
-/// Makes GPUI redraw every view of this process's windows, cached or not.
+/// Makes GPUI redraw every view of this process's GPUI windows, cached or not,
+/// and returns once each window has taken the request.
 ///
 /// GPUI refreshes a window when the system appearance may have changed, which
 /// `WM_SETTINGCHANGE` with `ImmersiveColorSet` announces. Discord re-reads the
-/// same theme, so nothing visible changes.
+/// same theme, so nothing visible changes. Never call this from Discord's UI
+/// thread or while holding a lock it takes.
 pub fn refresh_windows() {
    const WM_SETTINGCHANGE: u32 = 0x1A;
-   // Posted, so the string must outlive the call.
-   static AREA: &[u16] = &[
-      b'I' as u16, b'm' as u16, b'm' as u16, b'e' as u16, b'r' as u16, b's' as u16, b'i' as u16,
-      b'v' as u16, b'e' as u16, b'C' as u16, b'o' as u16, b'l' as u16, b'o' as u16, b'r' as u16,
-      b'S' as u16, b'e' as u16, b't' as u16, 0,
-   ];
+   const SMTO_ABORTIFHUNG: u32 = 2;
+   const TIMEOUT_MS: u32 = 500;
    extern "system" fn each(hwnd: *mut c_void, _: isize) -> i32 {
+      let area = "ImmersiveColorSet".encode_utf16().chain([0]).collect::<Vec<u16>>();
       let mut pid = 0;
-      // SAFETY: `hwnd` comes from EnumWindows and `AREA` is static.
+      let mut class = [0u16; 32];
+      // SAFETY: `hwnd` comes from EnumWindows, and `area` and `class` outlive
+      // the synchronous calls that read and write them.
       unsafe {
          GetWindowThreadProcessId(hwnd, &raw mut pid);
-         if pid == GetCurrentProcessId() {
-            PostMessageW(hwnd, WM_SETTINGCHANGE, 0, AREA.as_ptr() as isize);
+         let len = GetClassNameW(hwnd, class.as_mut_ptr(), 32);
+         let gpui = class.get(..usize::try_from(len).unwrap_or(0)) == Some(&GPUI_CLASS[..]);
+         if pid == GetCurrentProcessId() && gpui {
+            let mut result = 0;
+            SendMessageTimeoutW(
+               hwnd,
+               WM_SETTINGCHANGE,
+               0,
+               area.as_ptr() as isize,
+               SMTO_ABORTIFHUNG,
+               TIMEOUT_MS,
+               &raw mut result,
+            );
          }
       }
       1
@@ -144,6 +165,12 @@ pub fn refresh_windows() {
    // SAFETY: `each` matches EnumWindowsProc.
    unsafe { EnumWindows(each, 0) };
 }
+
+/// The window class GPUI registers for its windows, `Zed::Window`.
+const GPUI_CLASS: [u16; 11] = [
+   b'Z' as u16, b'e' as u16, b'd' as u16, b':' as u16, b':' as u16, b'W' as u16, b'i' as u16,
+   b'n' as u16, b'd' as u16, b'o' as u16, b'w' as u16,
+];
 
 /// Appends to `%TEMP%\gpui-inspector.log`, since a DLL inside Discord has no
 /// console.
