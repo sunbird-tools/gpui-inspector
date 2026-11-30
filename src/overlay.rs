@@ -280,10 +280,17 @@ fn shown(hover: &Hover) -> Option<Shown> {
       bottom: cursor.top + (cursor.height * cursor.scale).round() as i32,
    };
    let short = |node: &Node| {
-      node.name.map_or("(no name)", |name| {
-         let plain = name.split('<').next().unwrap_or(name);
-         plain.rsplit("::").next().unwrap_or(plain)
-      })
+      node.element.as_ref().map_or_else(
+         || {
+            node.name
+               .map_or("(no name)", |name| {
+                  let plain = name.split('<').next().unwrap_or(name);
+                  plain.rsplit("::").next().unwrap_or(plain)
+               })
+               .to_owned()
+         },
+         |element| format!("#{element}"),
+      )
    };
    Some(Shown {
       at,

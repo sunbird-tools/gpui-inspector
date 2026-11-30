@@ -75,6 +75,24 @@ pub fn read_usize(addr: usize) -> Option<usize> {
    (ok != 0 && read == size_of::<usize>()).then_some(value)
 }
 
+/// Reads `len` bytes without faulting on unmapped memory.
+pub fn read_bytes(addr: usize, len: usize) -> Option<Vec<u8>> {
+   let mut buf = vec![0u8; len];
+   let mut read = 0usize;
+   // SAFETY: ReadProcessMemory checks `addr` and writes at most `len` bytes
+   // into `buf`.
+   let ok = unsafe {
+      ReadProcessMemory(
+         GetCurrentProcess(),
+         addr as *const c_void,
+         buf.as_mut_ptr().cast(),
+         len,
+         &raw mut read,
+      )
+   };
+   (ok != 0 && read == len).then_some(buf)
+}
+
 /// Where the mouse is over one of this process's windows.
 #[derive(Clone)]
 pub struct Cursor {

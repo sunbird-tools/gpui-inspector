@@ -61,10 +61,13 @@ impl Bounds {
 /// One view GPUI prepainted.
 #[derive(Clone, Debug, Serialize)]
 pub struct Node {
-   /// GPUI's `EntityId`.
+   /// GPUI's `EntityId`, or 0 for a div.
    pub id:       u64,
    /// The view's type path, when its view struct carried a readable one.
    pub name:     Option<&'static str>,
+   /// A div's GPUI element id (`Div::id`).
+   #[serde(skip_serializing_if = "Option::is_none")]
+   pub element:  Option<String>,
    pub bounds:   Bounds,
    pub children: Vec<Self>,
 }
@@ -101,7 +104,8 @@ struct Window {
 fn update_bounds(nodes: &mut [Node], fresh: &HashMap<u64, Bounds>) -> bool {
    let mut changed = false;
    for node in nodes {
-      if let Some(&bounds) = fresh.get(&node.id)
+      if node.id != 0
+         && let Some(&bounds) = fresh.get(&node.id)
          && bounds != node.bounds
       {
          node.bounds = bounds;
@@ -141,7 +145,11 @@ impl Window {
    fn commit(&mut self) {
       let entries = std::mem::take(&mut self.entries);
       self.open.clear();
-      let fresh = entries.iter().map(|entry| (entry.node.id, entry.node.bounds)).collect();
+      let fresh = entries
+         .iter()
+         .filter(|entry| entry.node.id != 0)
+         .map(|entry| (entry.node.id, entry.node.bounds))
+         .collect();
       if update_bounds(&mut self.roots, &fresh) {
          self.moved = self.started.or(self.last);
       }
@@ -215,6 +223,51 @@ impl Recorder {
          prepainting: false,
       });
       w.open.push(w.entries.len() - 1);
+   }
+
+   /// A div with an element id starts its prepaint, inside whatever view or
+   /// div is being prepainted. Its bounds come when it ends ([`Self::div_end`]).
+   pub fn div_start(&mut self, window: usize, element: String) {
+      let Some(w) = self.windows.get_mut(&window) else {
+         return;
+      };
+      w.close_leaves();
+      if w.open.is_empty() {
+         // Outside any view: not part of a frame being recorded.
+         return;
+      }
+      w.entries.push(Entry {
+         node:        Node {
+            id:       0,
+            name:     None,
+            element:  Some(element),
+            bounds:   Bounds {
+               x: 0.0,
+               y: 0.0,
+               w: 0.0,
+               h: 0.0,
+            },
+            children: Vec::new(),
+         },
+         parent:      w.open.last().copied(),
+         prepainting: true,
+      });
+      w.open.push(w.entries.len() - 1);
+   }
+
+   /// The innermost div's prepaint ends, having laid it out at `bounds`.
+   pub fn div_end(&mut self, window: usize, bounds: Bounds) {
+      let Some(w) = self.windows.get_mut(&window) else {
+         return;
+      };
+      w.close_leaves();
+      if let Some(&at) = w.open.last()
+         && w.entries[at].node.element.is_some()
+      {
+         w.entries[at].node.bounds = bounds;
+         w.entries[at].prepainting = false;
+         w.open.pop();
+      }
    }
 
    /// The last view to enter starts its own prepaint.
@@ -320,6 +373,7 @@ mod tests {
       Node {
          id,
          name: Some(NAMES[usize::try_from(id).unwrap()]),
+         element: None,
          bounds: Bounds { x, y, w, h },
          children: Vec::new(),
       }
@@ -419,6 +473,7 @@ mod tests {
       assert!(rec.settled(t6 + quiet, quiet));
       assert!(!rec.settled(t6 + quiet, quiet));
 
+
       // Recording that starts inside a frame (on right) still finds the next
       // frame's root.
       let mut late = Recorder::default();
@@ -435,5 +490,31 @@ mod tests {
          late.leave(1);
       }
       assert_eq!(names(&mut late, t2, 65.0, 15.0), ["Root", "Right", "Button"]);
+   }
+   #[test]
+   fn nests_named_divs_in_views() {
+      let t0 = Instant::now();
+      let mut rec = Recorder::default();
+      rec.expect_full(t0);
+      let t1 = t0 + Duration::from_millis(40);
+      rec.visit(1, view(0, 0.0, 0.0, 100.0, 100.0), t1);
+      rec.enter(1);
+      rec.visit(1, view(3, 60.0, 50.0, 10.0, 10.0), t1);
+      rec.enter(1);
+      rec.div_start(1, "send-button".to_owned());
+      rec.div_start(1, "icon".to_owned());
+      rec.div_end(1, Bounds { x: 62.0, y: 52.0, w: 2.0, h: 2.0 });
+      rec.div_end(1, Bounds { x: 61.0, y: 51.0, w: 5.0, h: 5.0 });
+      rec.leave(1);
+      rec.leave(1);
+      let frames = rec.frames(t1 + Duration::from_millis(600));
+      let ids = |x, y| {
+         chain(frames[0], x, y)
+            .iter()
+            .map(|n| n.element.clone().unwrap_or_else(|| n.name.unwrap().to_owned()))
+            .collect::<Vec<_>>()
+      };
+      assert_eq!(ids(62.5, 52.5), ["Root", "Button", "send-button", "icon"]);
+      assert_eq!(ids(65.0, 55.0), ["Root", "Button", "send-button"]);
    }
 }

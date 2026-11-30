@@ -20,6 +20,7 @@
    .name b { font-weight: 600; }
    .row.picked .name b { color: var(--hit); }
    .bounds { color: var(--dim); white-space: nowrap; }
+   .div { color: var(--dim); }
 </style>
 <h1>GPUI Inspector
    <button id="freeze" title="Keep the chain under the mouse (F8 over Discord)">Freeze (F8)</button>
@@ -46,7 +47,8 @@
       const html = hover.views.map((node, depth) => {
          const name = node.name ?? "(no name)";
          const cut = name.lastIndexOf("::");
-         const label = cut < 0 ? `<b>${esc(name)}</b>` : `${esc(name.slice(0, cut + 2))}<b>${esc(name.slice(cut + 2))}</b>`;
+         const label = node.element != null ? `<span class="div">div</span> <b>#${esc(node.element)}</b>`
+            : cut < 0 ? `<b>${esc(name)}</b>` : `${esc(name.slice(0, cut + 2))}<b>${esc(name.slice(cut + 2))}</b>`;
          const b = node.bounds;
          return `<div class="row${depth === picked ? " picked" : ""}" data-index="${depth}">` +
             `<span class="name" style="padding-left:${depth * 12}px">${label}</span>` +

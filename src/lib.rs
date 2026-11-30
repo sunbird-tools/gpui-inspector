@@ -7,6 +7,7 @@
 //! view tree; `overlay` outlines the view under the mouse over Discord, and
 //! `serve` lists its chain on 127.0.0.1:4249.
 
+mod divs;
 mod overlay;
 mod serve;
 mod tree;
@@ -204,6 +205,7 @@ extern "C" fn on_shared(_: usize, regs: &Regs) {
       let node = Node {
          id,
          name: view_name(view, id),
+         element: None,
          bounds,
          children: Vec::new(),
       };
@@ -265,6 +267,9 @@ fn install() -> Result<(), Error> {
    }
    let base = image.pdata.map_or(0, |(base, ..)| base);
    win::log(&format!("observing +{:#x}, wrapping its call at +{:#x}", shared - base, site - base));
+   if let Err(err) = divs::install(image) {
+      win::log(&format!("divs not recorded: {err}"));
+   }
    *HOOKS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Hooks {
       site,
       bytes,
@@ -280,6 +285,7 @@ fn uninstall() {
       return;
    };
    if let Some(image) = IMAGE.get() {
+      divs::uninstall(image);
       // SAFETY: restoring the bytes `install` read from the same site.
       if let Err(err) = unsafe { image.write_code(hooks.site, &hooks.bytes) } {
          win::log(&format!("restoring the prepaint call: {err}"));
