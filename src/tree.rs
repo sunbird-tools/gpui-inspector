@@ -11,7 +11,9 @@
 //! together leaves views where they were before they moved. After
 //! [`Recorder::expect_full`] asks for a redraw of every view (which GPUI does
 //! 200 to 300 ms later, measured), the largest frame of the next [`ROUND`]
-//! replaces the tree once the round is over.
+//! replaces the tree once the round is over. Discord skips some of those
+//! redraws, and then the round only saw ordinary frames, so a round's frame
+//! must be at least half the tree it replaces, unless the tree is [`STALE`].
 
 use std::{
    collections::HashMap,
@@ -30,6 +32,9 @@ use serde::Serialize;
 const GAP: Duration = Duration::from_millis(4);
 /// How long after a full redraw is asked for its frame may start.
 const ROUND: Duration = Duration::from_millis(500);
+/// A tree this old gives way to any round's frame, so a page with fewer views
+/// still replaces a larger one.
+const STALE: Duration = Duration::from_secs(3);
 /// A frame nothing has entered for this long is over.
 const IDLE: Duration = Duration::from_millis(30);
 
@@ -79,6 +84,9 @@ struct Window {
    /// The largest frame since then, and its size.
    best:      Option<(usize, Vec<Node>)>,
    roots:     Vec<Node>,
+   /// How many views `roots` holds, and when it was taken.
+   size:      usize,
+   taken:     Option<Instant>,
 }
 
 impl Window {
@@ -91,10 +99,17 @@ impl Window {
 
    /// Takes the round's largest frame once the round is over.
    fn promote(&mut self, now: Instant) {
-      if self.asked.is_some_and(|asked| now - asked > ROUND)
-         && let Some((_, roots)) = self.best.take()
-      {
+      if self.asked.is_none_or(|asked| now - asked <= ROUND) {
+         return;
+      }
+      let Some((size, roots)) = self.best.take() else {
+         return;
+      };
+      let stale = self.taken.is_none_or(|taken| now - taken > STALE);
+      if size * 2 >= self.size || stale {
          self.roots = roots;
+         self.size = size;
+         self.taken = Some(now);
       }
    }
 
@@ -330,6 +345,10 @@ mod tests {
       rec.enter(1);
       rec.visit(1, view(5, 0.0, 0.0, 30.0, 30.0), t3b);
       rec.leave(1);
+      rec.visit(1, view(2, 50.0, 0.0, 50.0, 100.0), t3b);
+      rec.enter(1);
+      rec.visit(1, view(3, 60.0, 10.0, 10.0, 10.0), t3b);
+      rec.leave(1);
       rec.leave(1);
       let t3c = t3b + Duration::from_millis(40);
       rec.visit(1, view(0, 0.0, 0.0, 100.0, 100.0), t3c);
@@ -338,6 +357,14 @@ mod tests {
       assert_eq!(names(&mut rec, t4, 10.0, 10.0), ["Root", "Left", "Modal"]);
       assert_eq!(names(&mut rec, t4, 10.0, 60.0), ["Root", "Left"]);
       assert_eq!(rec.frames(t4)[0].len(), 1);
+
+      // A round in which Discord skipped the redraw saw only a small frame.
+      rec.expect_full(t4);
+      let t4b = t4 + Duration::from_millis(40);
+      rec.visit(1, view(0, 0.0, 0.0, 100.0, 100.0), t4b);
+      rec.leave(1);
+      let t5 = t4 + after;
+      assert_eq!(names(&mut rec, t5, 10.0, 10.0), ["Root", "Left", "Modal"]);
 
       // Recording that starts inside a frame (on right) still finds the next
       // frame's root.

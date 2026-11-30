@@ -40,7 +40,10 @@ Observed in build gb71ec80 (RVAs for orientation; the DLL finds everything by pa
   `MessagesView`s). So the tree only comes from full redraws: `WM_SETTINGCHANGE("ImmersiveColorSet")`
   sent to Discord's `Zed::Window`s makes GPUI redraw every view, 200 to 300 ms later (measured,
   about 160 views for the main window), and the largest frame within 500 ms of the request
-  replaces the tree once that window is over. The overlay asks again every 700 ms while the mouse
+  replaces the tree once that window is over. Discord skips some of those redraws (in one 20 s
+  sample about half the rounds only saw ordinary frames of 4 to 54 views against full ones of about
+  125), so a round's frame must hold at least half as many views as the tree it replaces, unless
+  that tree is over 3 s old. The overlay asks again every 700 ms while the mouse
   is on Discord. Frames split only while no view's prepaint runs, when the first view comes again
   or after a 4 ms pause. GPUI draws nothing while Discord is covered, so the tree only fills in
   once Discord is visible.
