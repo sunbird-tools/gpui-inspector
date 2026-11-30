@@ -200,16 +200,22 @@ impl Recorder {
 
 /// The views holding `(x, y)`, outermost first. The root is the one painted
 /// last, since deferred layers (popovers, menus) are roots of their own. Under
-/// it the chain is the deepest one, and of equally deep ones the one painted
-/// last: full-window layers whose own views were never recorded would
-/// otherwise cover everything painted before them.
+/// it the chain is the deepest one; of equally deep ones, the one ending in
+/// the smaller view, then the one painted last. Large layers painted over
+/// their siblings (a scroll area's `LeafView`, full-window layers whose own
+/// views were never recorded) would otherwise cover everything before them.
 pub fn chain(roots: &[Node], x: f32, y: f32) -> Vec<&Node> {
+   fn area(chain: &[&Node]) -> f32 {
+      chain.last().map_or(f32::INFINITY, |node| node.bounds.w * node.bounds.h)
+   }
    fn deepest(level: &[Node], x: f32, y: f32) -> Vec<&Node> {
       let mut best = Vec::new();
       for node in level.iter().filter(|node| node.bounds.contains(x, y)) {
          let mut chain = vec![node];
          chain.extend(deepest(&node.children, x, y));
-         if chain.len() >= best.len() {
+         let better = chain.len() > best.len()
+            || (chain.len() == best.len() && area(&chain) <= area(&best));
+         if better {
             best = chain;
          }
       }
@@ -263,8 +269,8 @@ mod tests {
 
       let t1 = t0 + Duration::from_millis(40);
       assert_eq!(names(&mut rec, t1, 65.0, 15.0), ["Root", "Right", "Button"]);
-      // Left and the layer are equally deep, and the layer is on top.
-      assert_eq!(names(&mut rec, t1, 10.0, 10.0), ["Root", "Layer"]);
+      // Left and the layer are equally deep, and left is smaller.
+      assert_eq!(names(&mut rec, t1, 10.0, 10.0), ["Root", "Left"]);
       assert_eq!(names(&mut rec, t1, 10.0, 60.0), ["Popover"]);
       assert_eq!(names(&mut rec, t1, 200.0, 0.0), Vec::<&str>::new());
 
@@ -282,7 +288,7 @@ mod tests {
       assert_eq!(names(&mut rec, t2, 65.0, 15.0), ["Root", "Right", "Button"]);
       assert_eq!(names(&mut rec, t2, 10.0, 10.0), ["Root", "Left", "Modal"]);
       // The popover was a root of its own, not drawn again.
-      assert_eq!(names(&mut rec, t2, 10.0, 60.0), ["Root", "Layer"]);
+      assert_eq!(names(&mut rec, t2, 10.0, 60.0), ["Root", "Left"]);
       assert_eq!(rec.frames(t2)[0].len(), 1);
    }
 }
