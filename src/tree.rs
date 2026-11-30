@@ -14,6 +14,11 @@
 //! replaces the tree once the round is over. Discord skips some of those
 //! redraws, and then the round only saw ordinary frames, so a round's frame
 //! must be at least half the tree it replaces, unless the tree is [`STALE`].
+//!
+//! Between full redraws, ordinary frames still move the views they visit: GPUI
+//! lays out again whatever moved (scrolled rows), so each visit's bounds replace
+//! the bounds of the same view in the tree. [`Recorder::settled`] tells when
+//! views have stopped moving, so a full redraw can then fix the structure.
 
 use std::{
    collections::HashMap,
@@ -87,6 +92,24 @@ struct Window {
    /// How many views `roots` holds, and when it was taken.
    size:      usize,
    taken:     Option<Instant>,
+   /// When an ordinary frame last moved a view of the tree.
+   moved:     Option<Instant>,
+}
+
+/// Gives each view in `nodes` the bounds `fresh` has for its id, and returns
+/// whether any changed.
+fn update_bounds(nodes: &mut [Node], fresh: &HashMap<u64, Bounds>) -> bool {
+   let mut changed = false;
+   for node in nodes {
+      if let Some(&bounds) = fresh.get(&node.id)
+         && bounds != node.bounds
+      {
+         node.bounds = bounds;
+         changed = true;
+      }
+      changed |= update_bounds(&mut node.children, fresh);
+   }
+   changed
 }
 
 impl Window {
@@ -118,6 +141,10 @@ impl Window {
    fn commit(&mut self) {
       let entries = std::mem::take(&mut self.entries);
       self.open.clear();
+      let fresh = entries.iter().map(|entry| (entry.node.id, entry.node.bounds)).collect();
+      if update_bounds(&mut self.roots, &fresh) {
+         self.moved = self.started.or(self.last);
+      }
       let in_round = match (self.asked, self.started.take()) {
          (Some(asked), Some(started)) => started >= asked && started - asked <= ROUND,
          _ => false,
@@ -209,6 +236,18 @@ impl Recorder {
       if let Some(at) = w.open.pop() {
          w.entries[at].prepainting = false;
       }
+   }
+
+   /// Whether views moved and then stayed put for `quiet`, once per stop.
+   pub fn settled(&mut self, now: Instant, quiet: Duration) -> bool {
+      let mut settled = false;
+      for w in self.windows.values_mut() {
+         if w.moved.is_some_and(|moved| now - moved > quiet) {
+            w.moved = None;
+            settled = true;
+         }
+      }
+      settled
    }
 
    /// GPUI took a request to redraw every view by `now`.
@@ -365,6 +404,20 @@ mod tests {
       rec.leave(1);
       let t5 = t4 + after;
       assert_eq!(names(&mut rec, t5, 10.0, 10.0), ["Root", "Left", "Modal"]);
+
+      // Scrolling: an ordinary frame lays the button out lower, and the tree
+      // follows before any full redraw.
+      rec.visit(1, view(0, 0.0, 0.0, 100.0, 100.0), t5);
+      rec.enter(1);
+      rec.visit(1, view(3, 60.0, 50.0, 10.0, 10.0), t5);
+      rec.leave(1);
+      let t6 = t5 + Duration::from_millis(40);
+      assert_eq!(names(&mut rec, t6, 65.0, 55.0), ["Root", "Right", "Button"]);
+      assert_eq!(names(&mut rec, t6, 65.0, 15.0), ["Root", "Right"]);
+      let quiet = Duration::from_millis(150);
+      assert!(!rec.settled(t6, quiet));
+      assert!(rec.settled(t6 + quiet, quiet));
+      assert!(!rec.settled(t6 + quiet, quiet));
 
       // Recording that starts inside a frame (on right) still finds the next
       // frame's root.

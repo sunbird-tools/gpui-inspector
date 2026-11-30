@@ -55,6 +55,9 @@ const TICK_MS: u32 = 30;
 // ponytail: a full redraw is the price of a correct tree; hooking the view
 // cache's skip would make ordinary frames enough.
 const RESCAN: std::time::Duration = std::time::Duration::from_millis(700);
+/// How long views must stay put after moving (a scroll) before the tree is
+/// redrawn in full to catch up.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
 static ON: AtomicBool = AtomicBool::new(true);
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -348,7 +351,8 @@ fn tick(hwnd: *mut c_void) {
       latest()
    } else {
       let now = std::time::Instant::now();
-      if over_discord && RESCANNED.get().is_none_or(|at| now - at > RESCAN) {
+      let settled = crate::recorder(|rec| rec.settled(now, SETTLE));
+      if over_discord && (settled || RESCANNED.get().is_none_or(|at| now - at > RESCAN)) {
          RESCANNED.set(Some(now));
          crate::rescan();
       }
