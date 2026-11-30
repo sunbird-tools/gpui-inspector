@@ -1,0 +1,33 @@
+# Its own workspace: `Desktop\projeler` has a stray Cargo.toml above this one.
+[workspace]
+
+[package]
+name        = "gpui-inspector"
+edition     = "2024"
+version     = "0.1.0"
+description = "Shows which GPUI view of Desktop Phoenix is under the mouse"
+
+[lib]
+crate-type = [ "cdylib" ]
+
+[dependencies]
+flub         = "0.1"
+misstep      = { features = [ "panic-hook", "pretty" ], version = "0.4.1" }
+# Same pin as underive, so both share one checkout.
+phoenix-hook = { git = "https://github.com/sunbird-tools/sunbird", rev = "62dde300c5ef7ff32ed6e241f0fa8535c745a363" }
+serde        = { features = [ "derive" ], version = "1" }
+serde_json   = "1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+nursery  = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[profile.release]
+codegen-units = 16
+debug         = "line-tables-only"
