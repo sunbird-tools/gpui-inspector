@@ -10,7 +10,6 @@
 mod overlay;
 mod serve;
 mod tree;
-mod uia;
 mod win;
 
 use std::{
