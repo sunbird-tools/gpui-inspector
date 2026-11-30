@@ -33,11 +33,13 @@ pub struct Element {
 
 #[repr(C)]
 #[derive(Default)]
+/// The `RECT` `get_CurrentBoundingRectangle` fills, in screen pixels (the
+/// .NET wrapper's doubles are its own).
 struct Rect {
-   left:   f64,
-   top:    f64,
-   width:  f64,
-   height: f64,
+   left:   i32,
+   top:    i32,
+   right:  i32,
+   bottom: i32,
 }
 
 #[repr(C)]
@@ -191,20 +193,16 @@ impl Uia {
                name.truncate(at);
                name.push('…');
             }
-            #[expect(
-               clippy::cast_possible_truncation,
-               clippy::cast_precision_loss,
-               reason = "on-screen coordinates"
-            )]
+            #[expect(clippy::cast_precision_loss, reason = "on-screen coordinates")]
             out.push(Element {
                role: string(element, LOCALIZED_CONTROL_TYPE),
                id: string(element, AUTOMATION_ID),
                name,
                bounds: Bounds {
-                  x: (rect.left as f32 - left as f32) / scale,
-                  y: (rect.top as f32 - top as f32) / scale,
-                  w: rect.width as f32 / scale,
-                  h: rect.height as f32 / scale,
+                  x: (rect.left - left) as f32 / scale,
+                  y: (rect.top - top) as f32 / scale,
+                  w: (rect.right - rect.left) as f32 / scale,
+                  h: (rect.bottom - rect.top) as f32 / scale,
                },
             });
             let mut parent = std::ptr::null_mut();
@@ -227,5 +225,32 @@ impl Drop for Uia {
          release(self.automation);
          CoUninitialize();
       }
+   }
+}
+
+#[cfg(test)]
+mod tests {
+   use super::*;
+
+   /// Asks about whatever window is under the mouse, so it is not part of
+   /// the default run: `test --release -- --ignored`.
+   #[test]
+   #[ignore = "needs a desktop session"]
+   fn reads_bounds_under_the_mouse() {
+      #[link(name = "user32")]
+      unsafe extern "system" {
+         fn GetCursorPos(point: *mut [i32; 2]) -> i32;
+      }
+      let mut point = [0i32; 2];
+      // SAFETY: writes the two-int POINT.
+      assert_ne!(unsafe { GetCursorPos(&raw mut point) }, 0);
+      let elements = Uia::new().expect("UI Automation").at(point[0], point[1], 0, 0, 1.0);
+      let innermost = elements.last().expect("an element under the mouse");
+      eprintln!("{} elements, innermost {} {:?}", elements.len(), innermost.role, innermost.bounds);
+      let b = innermost.bounds;
+      assert!(b.w > 0.0 && b.h > 0.0);
+      #[expect(clippy::cast_precision_loss, reason = "screen coordinates")]
+      let (x, y) = (point[0] as f32, point[1] as f32);
+      assert!((b.x..=b.x + b.w).contains(&x) && (b.y..=b.y + b.h).contains(&y));
    }
 }
