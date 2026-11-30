@@ -40,7 +40,20 @@ Observed in build gb71ec80 (RVAs for orientation; the DLL finds everything by pa
   `WM_SETTINGCHANGE("ImmersiveColorSet")` to Discord's windows, which makes GPUI redraw every view
   (about 180 visits for the main window).
 - Hit test: of the roots holding the point, the one painted last (popovers and menus are roots
-  of their own), then the deepest chain under it, later-painted winning ties.
+  of their own), then the deepest chain under it. Equally deep chains go to the smaller innermost
+  view, then to the one painted last: a message list's full-height `LeafView` is painted after
+  its `RowView`s and would otherwise cover them.
+
+## Elements inside a view
+
+A view's own content (a message's avatar, name and text inside its `RowView`) is plain elements,
+not views. GPUI's accessibility layer exposes them through UI Automation: about 790 elements in the
+main window, each with a role, bounds that match the view bounds, and the GPUI element id as the
+automation id (`rail-guild`, `sidebar-channel`, `user-panel-mute`,
+`message-content-<message id>`). The overlay thread asks UI Automation for the element chain at
+the mouse (`ElementFromPoint`, then parents up to the window) whenever the mouse moves. It never
+asks from Discord's UI thread, since UI Automation answers by messaging that thread. Element names
+can be message text, so they are only shown, never logged.
 
 Measured on the owner's window: 163 views recorded, 149 named (the rest are mostly zero-size or
 full-window layers, plus the composer). Hovering the server rail reports `gpui_base::root::Root`,
@@ -51,8 +64,8 @@ Not used, and why: Discord's bug-reporter `ElementPicker` only needs a region fo
 `Location`).
 
 Known limits: a view that goes away stays in the tree until a rescan, since nothing reports the
-cache dropping a child. Hooking the cache's skip would fix that. Element ids, styles and view state
-are not read yet.
+cache dropping a child. Hooking the cache's skip would fix that. Element styles and view state are
+not read yet.
 
 ## Interface
 
@@ -60,6 +73,7 @@ A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs)
 serves a page on 127.0.0.1:4249 that shows the chain under the mouse, keeping the last one while
 the mouse is away from Discord, and outlines the hovered view over Discord: a click-through,
 topmost, color-keyed layered window on the DLL's own thread, laid over the client area while the
-mouse is on Discord, drawing ancestors thin, the view thick, and a tag with its name and size.
+mouse is on Discord, drawing ancestor views thin, the view thick in blue with a tag of its name
+and size, and the innermost element in green with a tag of its role and id.
 Drawing outside GPUI keeps Discord's frames untouched. Planned: the same page as an Inspector tab in Sunbird's DevTools reading `GET /inspect/at?x=&y=` and
 `GET /inspect/tree` from the debug shell.

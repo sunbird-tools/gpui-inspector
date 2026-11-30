@@ -67,6 +67,7 @@ pub fn read_usize(addr: usize) -> Option<usize> {
 }
 
 /// Where the mouse is over one of this process's windows.
+#[derive(Clone)]
 pub struct Cursor {
    /// In the window's logical pixels, as GPUI lays out.
    pub x:      f32,

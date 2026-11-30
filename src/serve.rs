@@ -28,22 +28,6 @@ use crate::{
 pub const ADDR: &str = "127.0.0.1:4249";
 const PAGE: &str = include_str!("page.html");
 
-#[derive(Serialize)]
-struct Hover {
-   x:     f32,
-   y:     f32,
-   chain: Vec<Node>,
-}
-
-fn hover() -> Option<Hover> {
-   let (cursor, chain) = under_cursor()?;
-   Some(Hover {
-      x: cursor.x,
-      y: cursor.y,
-      chain,
-   })
-}
-
 /// The views under the mouse, outermost first, in the window it is over: the
 /// one whose outermost view fills the client area.
 pub fn under_cursor() -> Option<(win::Cursor, Vec<Node>)> {
@@ -106,7 +90,7 @@ fn handle(mut stream: TcpStream) -> bool {
    let mut parts = request.split(' ');
    match (parts.next(), parts.next()) {
       (Some("GET"), Some("/")) => reply(&mut stream, "200 OK", "text/html", PAGE.as_bytes()),
-      (Some("GET"), Some("/hover")) => json(&mut stream, &hover()),
+      (Some("GET"), Some("/hover")) => json(&mut stream, &crate::overlay::latest()),
       (Some("GET"), Some("/frames")) => json(&mut stream, &frames()),
       (Some("POST"), Some("/rescan")) => {
          crate::rescan();
