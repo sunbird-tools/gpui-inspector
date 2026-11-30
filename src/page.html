@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPUI Inspector</title>
+<style>
+   :root { --bg: #fff; --fg: #1d1d1f; --dim: #6e6e73; --line: #e5e5ea; --hit: #0a64d8; }
+   @media (prefers-color-scheme: dark) {
+      :root { --bg: #161618; --fg: #ececee; --dim: #8e8e93; --line: #2c2c2e; --hit: #5aa2ff; }
+   }
+   body { background: var(--bg); color: var(--fg); font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 16px; }
+   h1 { font-size: 14px; margin: 0 0 4px; display: flex; gap: 12px; align-items: center; }
+   button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+   #status { color: var(--dim); margin-bottom: 12px; }
+   .row { display: flex; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+   .name { flex: 1; overflow-wrap: anywhere; }
+   .name b { font-weight: 600; }
+   .bounds { color: var(--dim); white-space: nowrap; }
+   .row:last-child .name b { color: var(--hit); }
+</style>
+<h1>GPUI Inspector <button id="rescan" title="Forget the recorded views and redraw Discord, dropping views that went away">Rescan</button></h1>
+<div id="status">Move the mouse over Discord.</div>
+<div id="chain"></div>
+<script>
+   const status = document.getElementById("status");
+   const list = document.getElementById("chain");
+   const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+   // The last chain stays up while the mouse is away from Discord, so it can be read here.
+   function show(hover) {
+      status.textContent = `at ${hover.x.toFixed(0)}, ${hover.y.toFixed(0)}: ${hover.chain.length} views`;
+      list.innerHTML = hover.chain.map((node, depth) => {
+         const name = node.name ?? "(no name)";
+         const cut = name.lastIndexOf("::");
+         const label = cut < 0 ? `<b>${esc(name)}</b>` : `${esc(name.slice(0, cut + 2))}<b>${esc(name.slice(cut + 2))}</b>`;
+         const b = node.bounds;
+         return `<div class="row"><span class="name" style="padding-left:${depth * 12}px">${label}</span>` +
+            `<span class="bounds">${b.w.toFixed(0)}×${b.h.toFixed(0)} at ${b.x.toFixed(0)}, ${b.y.toFixed(0)}</span></div>`;
+      }).join("");
+   }
+   async function poll() {
+      try {
+         const hover = await (await fetch("/hover")).json();
+         if (hover) show(hover);
+      } catch {
+         status.textContent = "The inspector is not running.";
+      }
+      setTimeout(poll, 150);
+   }
+   document.getElementById("rescan").onclick = () => fetch("/rescan", { method: "POST" });
+   poll();
+</script>

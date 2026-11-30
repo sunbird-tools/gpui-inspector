@@ -1,0 +1,126 @@
+//! The inspector page and its JSON on 127.0.0.1:4249, until `POST /quit`.
+
+use std::{
+   io::{
+      BufRead as _,
+      BufReader,
+      Write as _,
+   },
+   net::{
+      TcpListener,
+      TcpStream,
+   },
+   time::Instant,
+};
+
+use serde::Serialize;
+
+use crate::{
+   recorder,
+   tree::{
+      self,
+      Node,
+   },
+   win,
+};
+
+/// 4242 is Sunbird's debug shell and 4243 is often taken.
+pub const ADDR: &str = "127.0.0.1:4249";
+const PAGE: &str = include_str!("page.html");
+
+#[derive(Serialize)]
+struct Hover {
+   x:     f32,
+   y:     f32,
+   chain: Vec<Node>,
+}
+
+/// The views under the mouse, in the window it is over: the one whose
+/// outermost view fills the client area.
+fn hover() -> Option<Hover> {
+   let cursor = win::cursor()?;
+   let fills = |node: &Node| {
+      (node.bounds.w - cursor.width).abs() < 2.0 && (node.bounds.h - cursor.height).abs() < 2.0
+   };
+   let chain = recorder(|rec| {
+      rec.frames(Instant::now())
+         .into_iter()
+         .find(|roots| roots.iter().any(fills))
+         .map(|roots| {
+            tree::chain(roots, cursor.x, cursor.y)
+               .into_iter()
+               .map(|node| Node {
+                  children: Vec::new(),
+                  ..node.clone()
+               })
+               .collect()
+         })
+   })?;
+   Some(Hover {
+      x: cursor.x,
+      y: cursor.y,
+      chain,
+   })
+}
+
+/// Each window's view tree.
+fn frames() -> Vec<Vec<Node>> {
+   recorder(|rec| rec.frames(Instant::now()).into_iter().map(<[Node]>::to_vec).collect())
+}
+
+fn reply(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) {
+   let head = format!(
+      "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: \
+       no-store\r\nConnection: close\r\n\r\n",
+      body.len()
+   );
+   let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body));
+}
+
+fn json(stream: &mut TcpStream, value: &impl Serialize) {
+   let body = serde_json::to_vec(value).unwrap_or_default();
+   reply(stream, "200 OK", "application/json", &body);
+}
+
+/// Answers one request, and returns whether it asked to quit.
+fn handle(mut stream: TcpStream) -> bool {
+   let mut lines = BufReader::new(&stream).lines();
+   let Some(Ok(request)) = lines.next() else {
+      return false;
+   };
+   // Only pages served from this address may read it, which keeps other sites
+   // out through DNS rebinding.
+   let host_ok = lines
+      .map_while(Result::ok)
+      .take_while(|line| !line.is_empty())
+      .any(|line| line.eq_ignore_ascii_case(&format!("host: {ADDR}")));
+   if !host_ok {
+      reply(&mut stream, "403 Forbidden", "text/plain", b"wrong host");
+      return false;
+   }
+   let mut parts = request.split(' ');
+   match (parts.next(), parts.next()) {
+      (Some("GET"), Some("/")) => reply(&mut stream, "200 OK", "text/html", PAGE.as_bytes()),
+      (Some("GET"), Some("/hover")) => json(&mut stream, &hover()),
+      (Some("GET"), Some("/frames")) => json(&mut stream, &frames()),
+      (Some("POST"), Some("/rescan")) => {
+         crate::rescan();
+         reply(&mut stream, "200 OK", "text/plain", b"rescanning");
+      },
+      (Some("POST"), Some("/quit")) => {
+         reply(&mut stream, "200 OK", "text/plain", b"unloading");
+         return true;
+      },
+      _ => reply(&mut stream, "404 Not Found", "text/plain", b"not found"),
+   }
+   false
+}
+
+pub fn run(listener: &TcpListener) {
+   win::log(&format!("serving http://{ADDR}/"));
+   for stream in listener.incoming().flatten() {
+      if handle(stream) {
+         return;
+      }
+   }
+}
