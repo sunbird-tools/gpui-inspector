@@ -7,6 +7,7 @@
 //! view tree; `overlay` outlines the view under the mouse over Discord, and
 //! `serve` lists its chain on 127.0.0.1:4249.
 
+mod api;
 mod divs;
 mod overlay;
 mod serve;

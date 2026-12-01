@@ -81,6 +81,7 @@ struct Entry {
 
 #[derive(Default)]
 struct Window {
+   id:        usize,
    entries:   Vec<Entry>,
    /// Indices into `entries` of the views that may still get children.
    open:      Vec<usize>,
@@ -189,6 +190,14 @@ pub struct Recorder {
    asked:   Option<Instant>,
 }
 
+/// Owned metadata and tree from one recorder lock, for agent snapshots.
+pub struct WindowSnapshot {
+   pub id:              usize,
+   pub tree_age_ms:     Option<u128>,
+   pub activity_age_ms: Option<u128>,
+   pub roots:           Vec<Node>,
+}
+
 impl Recorder {
    /// A view entering the shared prepaint.
    pub fn visit(&mut self, window: usize, mut node: Node, now: Instant) {
@@ -199,8 +208,10 @@ impl Recorder {
          None => node.name = self.names.get(&node.id).copied(),
       }
       let asked = self.asked;
+      let id = self.windows.len() + 1;
       let w = self.windows.entry(window).or_insert_with(|| {
          Window {
+            id,
             asked,
             ..Window::default()
          }
@@ -326,6 +337,25 @@ impl Recorder {
          })
          .collect()
    }
+
+   pub fn snapshot(&mut self, now: Instant) -> Vec<WindowSnapshot> {
+      // Commit idle frames and promote finished redraw rounds before copying.
+      self.frames(now);
+      let mut windows: Vec<_> = self
+         .windows
+         .values()
+         .map(|w| {
+            WindowSnapshot {
+               id:              w.id,
+               tree_age_ms:     w.taken.map(|at| now.duration_since(at).as_millis()),
+               activity_age_ms: w.last.map(|at| now.duration_since(at).as_millis()),
+               roots:           w.roots.clone(),
+            }
+         })
+         .collect();
+      windows.sort_unstable_by_key(|w| w.id);
+      windows
+   }
 }
 
 /// The views holding `(x, y)`, outermost first. The root is the one painted
@@ -382,6 +412,33 @@ mod tests {
    fn names(rec: &mut Recorder, now: Instant, x: f32, y: f32) -> Vec<&'static str> {
       let frames = rec.frames(now);
       chain(frames[0], x, y).iter().map(|n| n.name.unwrap()).collect()
+   }
+
+   #[test]
+   fn snapshots_keep_window_identity_and_report_freshness() {
+      let now = Instant::now();
+      let mut rec = Recorder::default();
+      rec.expect_full(now);
+      for window in [200, 100] {
+         rec.visit(window, view(1, 0.0, 0.0, 100.0, 100.0), now);
+         rec.leave(window);
+      }
+      let later = now + Duration::from_millis(600);
+      let captured = rec.snapshot(later);
+      assert_eq!(captured.iter().map(|w| w.id).collect::<Vec<_>>(), [1, 2]);
+      assert_eq!(captured[0].tree_age_ms, Some(0));
+      assert_eq!(captured[0].activity_age_ms, Some(600));
+      assert_eq!(captured[0].roots.len(), 1);
+      rec.visit(100, view(1, 20.0, 0.0, 100.0, 100.0), later);
+      rec.leave(100);
+      rec.visit(300, view(2, 0.0, 0.0, 100.0, 100.0), later);
+      rec.leave(300);
+      let next = rec.snapshot(later + Duration::from_millis(40));
+      assert_eq!(next.iter().map(|w| w.id).collect::<Vec<_>>(), [1, 2, 3]);
+      assert_eq!(next[1].roots[0].bounds.x, 20.0);
+      assert_eq!(captured[1].roots[0].bounds.x, 0.0);
+      assert_eq!(next[0].tree_age_ms, Some(40));
+      assert_eq!(next[2].tree_age_ms, None);
    }
 
    #[test]

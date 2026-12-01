@@ -67,8 +67,7 @@ Locating the function scans the code twice and takes about 25 s after loading.
 
 ## Interface
 
-A human tool (agreed 2026-11-30: no agent API beyond what the page itself needs). The prototype
-serves a page on 127.0.0.1:4249 that shows the chain under the mouse, keeping the last one while
+The prototype serves a page on 127.0.0.1:4249 that shows the chain under the mouse, keeping the last one while
 the mouse is away from Discord, and outlines the hovered view over Discord: a click-through,
 topmost, color-keyed layered window on the DLL's own thread, laid over the client area while the
 mouse is on Discord, drawing the view thick in blue with a tag of its name and size, and each view
@@ -79,3 +78,14 @@ the page outlines that one instead. (A UI Automation element layer was tried and
 Discord's own views and GPUI elements, not the accessibility tree.)
 Drawing outside GPUI keeps Discord's frames untouched. Planned: the same page as an Inspector tab in Sunbird's DevTools reading `GET /inspect/at?x=&y=` and
 `GET /inspect/tree` from the debug shell.
+
+## Agent interface
+
+The versioned `GET /api/v1/snapshot` endpoint copies the recorder's windows under one lock,
+with injection-local window IDs and tree/activity ages. Entity IDs serialize as decimal strings.
+It preserves the human page's existing routes and formats. `tools/agent.py` supplies a standard
+library Python CLI and MCP stdio server; querying captured trees happens outside Discord.
+The MCP process holds four immutable snapshots, making node paths unambiguous across a sequence
+of queries even as Discord redraws. Search, subtree listing, ancestry and bounds hit testing
+return bounded pages rather than entire trees. Capture can request a redraw independently of
+mouse hover. See [agent setup](agents.md) for the contract and observed-layout limitations.

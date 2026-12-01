@@ -26,6 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component clippy
+      - run: python -m unittest discover -s tools -p test_agent.py -v
       # Static CRT, as Sunbird's Windows build, so the DLL loads into Discord
       # without a VC++ runtime installed.
       - env:
@@ -40,6 +41,8 @@ jobs:
           path: |
             target/release/gpui_inspector.dll
             target/release/inject.exe
+            tools/agent.py
+            docs/agents.md
           if-no-files-found: error
 
   release:
@@ -57,5 +60,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" gpui_inspector.dll inject.exe \
+          gh release create "$TAG" target/release/gpui_inspector.dll target/release/inject.exe tools/agent.py docs/agents.md \
             --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes

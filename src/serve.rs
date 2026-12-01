@@ -10,7 +10,10 @@ use std::{
       TcpListener,
       TcpStream,
    },
-   time::Instant,
+   time::{
+      Duration,
+      Instant,
+   },
 };
 
 use serde::Serialize;
@@ -73,6 +76,8 @@ fn json(stream: &mut TcpStream, value: &impl Serialize) {
 
 /// Answers one request, and returns whether it asked to quit.
 fn handle(mut stream: TcpStream) -> bool {
+   let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+   let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
    let mut lines = BufReader::new(&stream).lines();
    let Some(Ok(request)) = lines.next() else {
       return false;
@@ -92,6 +97,7 @@ fn handle(mut stream: TcpStream) -> bool {
       (Some("GET"), Some("/")) => reply(&mut stream, "200 OK", "text/html", PAGE.as_bytes()),
       (Some("GET"), Some("/hover")) => json(&mut stream, &crate::overlay::latest()),
       (Some("GET"), Some("/frames")) => json(&mut stream, &frames()),
+      (Some("GET"), Some("/api/v1/snapshot")) => json(&mut stream, &crate::api::snapshot()),
       (Some("POST"), Some("/rescan")) => {
          crate::rescan();
          reply(&mut stream, "200 OK", "text/plain", b"rescanning");

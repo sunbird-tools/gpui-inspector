@@ -20,3 +20,18 @@ Start-Process http://127.0.0.1:4249/
 
 Eject before rebuilding, since Windows keeps a loaded DLL's file locked. The DLL logs to
 `%TEMP%\gpui-inspector.log`. `.\build.ps1 test --release` runs the tree tests.
+
+Agents can use the Python CLI or its MCP stdio server (Python 3.10+, no packages):
+
+```powershell
+python tools/agent.py status
+python tools/agent.py find --name PanelView
+python tools/agent.py tree --depth 3 --limit 50
+python tools/agent.py hit-test --window w1 120 300
+python tools/agent.py mcp
+```
+
+[Agent setup and API](docs/agents.md) covers MCP configuration, snapshot references, coordinate
+units, and limitations. Use the current DLL: v0.1.0 predates the agent API. Future releases include
+`agent.py` and `agents.md` alongside the DLL and injector. Run the bridge tests with
+`python -m unittest discover -s tools -p test_agent.py -v`.
