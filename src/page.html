@@ -26,10 +26,32 @@
    <button id="freeze" title="Keep the chain under the mouse (F8 over Discord)">Freeze (F8)</button>
    <button id="outline" title="Outline the hovered view over Discord">Outline: on</button>
    <button id="rescan" title="Redraw every view of Discord now">Rescan</button>
+   <button id="accessibility" title="Show the Accessibility panel in native DevTools">Enable native Accessibility</button>
 </h1>
+<div id="native-status" role="status"></div>
 <div id="status">Move the mouse over Discord. Press F8 there to freeze what is under it.</div>
 <div id="views"></div>
 <script>
+   const nativeButton = document.getElementById("accessibility");
+   const nativeStatus = document.getElementById("native-status");
+   let nativeEnabled = false;
+   function showNative(value) {
+      nativeEnabled = value.overridden;
+      nativeButton.textContent = nativeEnabled ? "Restore native Accessibility gate" : "Enable native Accessibility";
+      nativeButton.classList.toggle("on", nativeEnabled);
+   }
+   nativeButton.onclick = async () => {
+      nativeButton.disabled = true;
+      try {
+         const response = await fetch(`/api/v1/accessibility/${nativeEnabled ? "disable" : "enable"}`, {method: "POST"});
+         const value = await response.json();
+         if (!response.ok) throw new Error(value.error);
+         showNative(value);
+         nativeStatus.textContent = value.instruction;
+      } catch (error) { nativeStatus.textContent = error.message; }
+      finally { nativeButton.disabled = false; }
+   };
+   fetch("/api/v1/accessibility").then(r => r.ok ? r.json() : null).then(v => { if (v) showNative(v); }).catch(() => {});
    const status = document.getElementById("status");
    const views = document.getElementById("views");
    const freeze = document.getElementById("freeze");

@@ -33,8 +33,34 @@ absent; no live configuration or account data was read to obtain these findings.
 ## Access implications
 
 Searching for Accessibility cannot bypass this filter. No ordinary UI toggle or launch option
-for the development flag has been verified. A narrow local change could expose this one
-registry entry by changing its visibility gate to the always-visible gate, without changing
-the client's global environment. That has not been applied or live-tested. The panel may have
-additional requirements once opened; its implementation is not proof that all inspector
-features work in a production session.
+for the development flag has been verified.
+
+The inspector now provides a reversible override for this one registry entry. After injecting
+the current DLL, use **Enable native Accessibility** at http://127.0.0.1:4249/, or:
+
+```powershell
+python tools/agent.py accessibility enable
+python tools/agent.py accessibility status
+python tools/agent.py accessibility disable
+```
+
+MCP tool `gpui_accessibility` takes `{"enabled":true}` to enable, `{"enabled":false}` to
+restore, or `{}` to read status. Direct HTTP equivalents are `GET /api/v1/accessibility`
+and `POST /api/v1/accessibility/enable` or `/disable`.
+
+Close and reopen the native DevTools overflow menu, then search **Accessibility**. Changing
+the gate does not automatically open or close the panel. `menu_enabled` reports whether the
+registry gate is always visible; `overridden` reports whether this inspector changed it.
+Neither field claims the panel is open or that its contents are populated.
+
+The locator finds the registry by its iterator instructions, identifies the entry by its
+`a11y` and `screen reader` keywords, and verifies the visibility filter's jump table. Missing,
+ambiguous or changed layouts fail without writing. It changes the gate in one atomic aligned
+word write, retaining the tab ID, group and padding. It never changes the development flag,
+account flags, settings, or the installed executable. Disable and inspector unload restore
+the original word, unless another tool changed the metadata in the meantime. Nothing persists
+across Discord restarts. Unsupported builds return an error rather than using the RVAs above.
+
+Enable/disable and repeated calls were verified against the running December 2 client. This
+verifies menu metadata; the panel's own picking and trace features may have further runtime
+requirements.

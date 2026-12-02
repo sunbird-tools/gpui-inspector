@@ -4,6 +4,8 @@ Build and inject the current DLL, leave Desktop Phoenix visible, then use `tools
 (or `agent.py` from a release). Python 3.10 or newer is the only dependency. This is local
 inspection: the bridge talks only to `127.0.0.1:4249`, ignores HTTP proxies, and never sends
 input, runs JavaScript, or calls Discord's account API. Snapshot refresh asks GPUI to redraw.
+The explicit `gpui_accessibility` tool changes only the native Accessibility panel's menu gate
+in memory, and restores it when disabled or when the inspector unloads.
 The MCP process can start before Discord; tool calls explain how to connect when it is absent.
 
 ## MCP setup
@@ -34,6 +36,7 @@ Suggested agent instruction:
 
 | Tool | Arguments | Result |
 |---|---|---|
+| `gpui_accessibility` | Optional `enabled` boolean | Native panel menu status; true enables, false restores, omitted reads |
 | `gpui_snapshot` | `refresh` (default true) | Snapshot ID, windows, root refs, counts, ages, capabilities |
 | `gpui_tree` | `snapshot`, optional `window`, `root`, `depth`, `offset`, `limit` | Flat preorder tree with parent refs |
 | `gpui_find` | `snapshot`, at least one of `name`, `element`, `entity_id`; optional `window`, `offset`, `limit` | Matching nodes |
@@ -44,7 +47,7 @@ For example, call `gpui_snapshot {}`, then `gpui_find {"snapshot":"s1","name":"P
 Pass a returned node ref to `gpui_inspect {"snapshot":"s1","ref":"w1/0/2"}` (use the actual
 returned IDs). The bridge retains four immutable snapshots in memory. References are paths
 inside one snapshot, not durable element IDs; evicted or unknown snapshots fail explicitly.
-Snapshot IDs belong to that MCP process and reset when it restarts. Each tool response includes
+Snapshot IDs belong to that MCP process and reset when it restarts. Each snapshot/query response includes
 the time elapsed since capture. Nothing is written to disk by the bridge.
 
 Results default to 50 nodes and cap at 200 per page. Follow `next_offset` until null. Tree depth
@@ -62,14 +65,21 @@ python tools/agent.py find --name RowView --limit 10
 python tools/agent.py find --element message --limit 10
 python tools/agent.py inspect --entity-id 12345
 python tools/agent.py hit-test --window w1 120 300
+python tools/agent.py accessibility enable
+python tools/agent.py accessibility disable
 ```
 
 Each command outputs one JSON object; failures output `{"error":"..."}` and exit 1. Status
-reads cached data. Other commands request a redraw, wait 650 ms for the recorder's 500 ms
+reads cached data. Tree/find/inspect/hit-test commands request a redraw, wait 650 ms for the recorder's 500 ms
 collection round, and capture once; `--no-refresh` reads cached data instead. Inspect resolves
 an exact entity ID within that new capture and refuses ambiguous matches. Use MCP for inspecting
 divs or for pagination and multi-step queries against the same immutable snapshot. CLI commands
 make independent captures, so their path refs and `s1` IDs cannot be shared across invocations.
+
+`accessibility status` reads the native menu gate; `enable` and `disable` set it explicitly
+without taking a snapshot. After enabling, reopen native DevTools' overflow menu and search
+Accessibility. This tool is marked as a local write in MCP; it never changes the client's
+global development mode. See [native DevTools](native-devtools.md) for lifetime and limits.
 
 ## Coordinates and freshness
 

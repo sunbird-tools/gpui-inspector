@@ -32,10 +32,14 @@ def request(path, method="GET"):
                 raise InspectorError("Inspector response exceeds 16 MiB.")
             return data
     except urllib.error.HTTPError as error:
+        try:
+            detail = json.loads(error.read(4096)).get("error")
+        except (ValueError, AttributeError):
+            detail = None
         error.close()
         if error.code == 404:
             raise InspectorError("Loaded DLL lacks the agent API. Eject and inject the current build.") from None
-        raise InspectorError(f"Inspector returned HTTP {error.code}.") from None
+        raise InspectorError(detail if isinstance(detail, str) else f"Inspector returned HTTP {error.code}.") from None
     except (OSError, urllib.error.URLError) as error:
         raise InspectorError("Cannot reach 127.0.0.1:4249. Start Desktop Phoenix and run inject.exe.") from error
 
@@ -189,14 +193,19 @@ PAGE = {"offset": {"type": "integer", "minimum": 0},
 COMMON = {"snapshot": STRING, "window": STRING}
 
 
-def tool(name, description, properties, required):
+def tool(name, description, properties, required, read_only=True):
     return {"name": "gpui_" + name, "description": description,
             "inputSchema": {"type": "object", "properties": properties,
                             "required": required, "additionalProperties": False},
-            "annotations": {"readOnlyHint": True, "openWorldHint": False}}
+            "annotations": {"readOnlyHint": read_only, "openWorldHint": False,
+                            **({"destructiveHint": False, "idempotentHint": True} if not read_only else {})}}
 
 
 TOOLS = [
+    tool("accessibility", "Enable or disable the native Accessibility panel in Phoenix DevTools. "
+         "Omit enabled to read status. This changes only the panel's menu gate in memory, "
+         "and restores it on inspector unload. Reopen DevTools' overflow menu afterwards.",
+         {"enabled": {"type": "boolean"}}, [], read_only=False),
     tool("snapshot", "Capture observed Discord layout and list windows. Call first, then reuse snapshot "
          "for queries. refresh requests a redraw (default true); Discord must be visible. "
          "Only the last four snapshots are retained; old refs must not be used with a new snapshot.",
@@ -244,6 +253,12 @@ class Agent:
         if spec is None:
             raise InspectorError("Unknown tool")
         validate(spec["inputSchema"], args)
+        if name == "gpui_accessibility":
+            path, method = "/api/v1/accessibility", "GET"
+            if "enabled" in args:
+                path += "/enable" if args["enabled"] else "/disable"
+                method = "POST"
+            return json.loads(request(path, method))
         if name == "gpui_snapshot":
             data = self.fetch(args.get("refresh", True))
             self.sequence += 1
@@ -276,7 +291,8 @@ def rpc(agent, message):
                   "capabilities": {"tools": {}},
                   "serverInfo": {"name": "gpui-inspector", "version": "0.1.0"},
                   "instructions": "Call gpui_snapshot first. Reuse its snapshot ID for queries; capture "
-                  "again after UI changes. Inspection only; text, style, state and input are unavailable."}
+                  "again after UI changes. gpui_accessibility controls native panel visibility. "
+                  "Text, style, state and input are unavailable."}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -316,6 +332,8 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("mcp", help="Serve MCP JSON-RPC over stdio")
     sub.add_parser("status", help="List observed windows and capabilities without refreshing")
+    native = sub.add_parser("accessibility", help="Control the native Accessibility panel's menu visibility")
+    native.add_argument("action", choices=("status", "enable", "disable"))
     for name in ("tree", "find", "inspect", "hit-test"):
         command = sub.add_parser(name)
         command.add_argument("--no-refresh", action="store_true", help="Use the cached layout")
@@ -341,6 +359,11 @@ def main():
         return 0
     try:
         agent = Agent()
+        if command == "accessibility":
+            action = args["action"]
+            result = agent.call("gpui_accessibility", {} if action == "status" else {"enabled": action == "enable"})
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
         refresh = not args.pop("no_refresh", False) and command != "status"
         summary = agent.call("gpui_snapshot", {"refresh": refresh})
         if command == "status":

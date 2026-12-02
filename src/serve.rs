@@ -74,6 +74,18 @@ fn json(stream: &mut TcpStream, value: &impl Serialize) {
    reply(stream, "200 OK", "application/json", &body);
 }
 
+fn accessibility(stream: &mut TcpStream, enabled: Option<bool>) {
+   match crate::native::accessibility(enabled) {
+      Ok(status) => json(stream, &status),
+      Err(error) => {
+         #[derive(Serialize)]
+         struct Error { error: String }
+         let body = serde_json::to_vec(&Error { error }).unwrap_or_default();
+         reply(stream, "409 Conflict", "application/json", &body);
+      },
+   }
+}
+
 /// Answers one request, and returns whether it asked to quit.
 fn handle(mut stream: TcpStream) -> bool {
    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
@@ -84,11 +96,13 @@ fn handle(mut stream: TcpStream) -> bool {
    };
    // Only pages served from this address may read it, which keeps other sites
    // out through DNS rebinding.
-   let host_ok = lines
-      .map_while(Result::ok)
-      .take_while(|line| !line.is_empty())
-      .any(|line| line.eq_ignore_ascii_case(&format!("host: {ADDR}")));
-   if !host_ok {
+   let headers: Vec<_> = lines.map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
+   let hosts: Vec<_> = headers.iter().filter_map(|line| line.split_once(':'))
+      .filter(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, v)| v.trim()).collect();
+   let origin_ok = headers.iter().filter_map(|line| line.split_once(':'))
+      .filter(|(name, _)| name.eq_ignore_ascii_case("origin"))
+      .all(|(_, value)| value.trim() == format!("http://{ADDR}"));
+   if hosts != [ADDR] || !origin_ok {
       reply(&mut stream, "403 Forbidden", "text/plain", b"wrong host");
       return false;
    }
@@ -98,6 +112,9 @@ fn handle(mut stream: TcpStream) -> bool {
       (Some("GET"), Some("/hover")) => json(&mut stream, &crate::overlay::latest()),
       (Some("GET"), Some("/frames")) => json(&mut stream, &frames()),
       (Some("GET"), Some("/api/v1/snapshot")) => json(&mut stream, &crate::api::snapshot()),
+      (Some("GET"), Some("/api/v1/accessibility")) => accessibility(&mut stream, None),
+      (Some("POST"), Some("/api/v1/accessibility/enable")) => accessibility(&mut stream, Some(true)),
+      (Some("POST"), Some("/api/v1/accessibility/disable")) => accessibility(&mut stream, Some(false)),
       (Some("POST"), Some("/rescan")) => {
          crate::rescan();
          reply(&mut stream, "200 OK", "text/plain", b"rescanning");

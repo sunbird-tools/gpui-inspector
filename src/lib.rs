@@ -9,6 +9,7 @@
 
 mod api;
 mod divs;
+mod native;
 mod overlay;
 mod serve;
 mod tree;
@@ -311,6 +312,7 @@ fn install() -> Result<(), Error> {
 /// Puts both hooks back. Their stubs stay mapped, so a thread inside one
 /// finishes.
 fn uninstall() {
+   native::restore();
    let Some(hooks) = HOOKS.lock().unwrap_or_else(PoisonError::into_inner).take() else {
       return;
    };

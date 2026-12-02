@@ -31,6 +31,11 @@ python tools/agent.py hit-test --window w1 120 300
 python tools/agent.py mcp
 ```
 
+To expose Phoenix's hidden native Accessibility panel, click **Enable native Accessibility**
+on the inspector page or run `python tools/agent.py accessibility enable`. Reopen native
+DevTools' overflow menu and search **Accessibility**. Use `accessibility disable` to restore
+the original gate; ejecting the inspector also restores it. [Details](docs/native-devtools.md).
+
 [Agent setup and API](docs/agents.md) covers MCP configuration, snapshot references, coordinate
 units, and limitations. Use the current DLL: v0.1.0 predates the agent API. Future releases include
 `agent.py` and `agents.md` alongside the DLL and injector. Run the bridge tests with

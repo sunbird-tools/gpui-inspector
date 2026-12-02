@@ -43,6 +43,7 @@ jobs:
             target/release/inject.exe
             tools/agent.py
             docs/agents.md
+            docs/native-devtools.md
           if-no-files-found: error
 
   release:
@@ -60,5 +61,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" target/release/gpui_inspector.dll target/release/inject.exe tools/agent.py docs/agents.md \
+          gh release create "$TAG" target/release/gpui_inspector.dll target/release/inject.exe tools/agent.py docs/agents.md docs/native-devtools.md \
             --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes

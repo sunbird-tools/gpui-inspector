@@ -131,7 +131,21 @@ class ProtocolTests(unittest.TestCase):
         replies = [json.loads(line) for line in run.stdout.splitlines()]
         self.assertEqual([r["id"] for r in replies], [1, 2, 3])
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2024-11-05")
-        self.assertEqual(len(replies[1]["result"]["tools"]), 5)
+        self.assertEqual(len(replies[1]["result"]["tools"]), 6)
+
+    def test_accessibility_requires_explicit_boolean_to_change_state(self):
+        server = agent.Agent(lambda refresh: self.fail("visibility must not capture a snapshot"))
+        with patch.object(agent, "request", return_value=b'{"menu_enabled":true}') as request:
+            server.call("gpui_accessibility", {})
+            request.assert_called_with("/api/v1/accessibility", "GET")
+            server.call("gpui_accessibility", {"enabled": True})
+            request.assert_called_with("/api/v1/accessibility/enable", "POST")
+            server.call("gpui_accessibility", {"enabled": False})
+            request.assert_called_with("/api/v1/accessibility/disable", "POST")
+            with self.assertRaises(agent.InspectorError):
+                server.call("gpui_accessibility", {"enabled": "false"})
+        spec = next(t for t in agent.TOOLS if t["name"] == "gpui_accessibility")
+        self.assertFalse(spec["annotations"]["readOnlyHint"])
 
     def test_tool_calls_and_errors(self):
         server = agent.Agent(lambda refresh: fixture())
