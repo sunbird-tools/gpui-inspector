@@ -52,6 +52,16 @@ Observed in build gb71ec80 (RVAs for orientation; the DLL finds everything by pa
   view, then to the one painted last: a message list's full-height `LeafView` is painted after
   its `RowView`s and would otherwise cover them.
 
+### December 2 shared prepaint layout
+
+The December 2 Windows binary moves the shared prepaint's bounds temporary from `rbp+10h`
+to `rbp+40h` and adds a shared stack argument before the window. The window is now argument
+13 (`entry_rsp+68h`); bounds and view remain arguments 5 and 7. The twelve-argument call to
+the per-view prepaint is unchanged, including its window at argument 9. The inspector matches
+the new call's outgoing stack setup and verifies the shared frame prologue and window load
+before selecting that layout. The original call signature still selects argument 12. Neither
+variant relies on an RVA; missing, ambiguous or unexpected frame layouts fail before hooking.
+
 ## Divs with element ids
 
 A view's own content (a message's header, text and reactions inside its `RowView`) is elements,
@@ -64,6 +74,12 @@ wrapper+0x88 and its `ElementId` at +0x390 (tag 2 a name, 5 a name and a number,
 names are `SharedString`s, tag 0x18 static or 0x19 `Arc<str>`). After prepaint the wrapper holds
 the div's bounds at +0x28. Divs with an id join the tree inside the view or div being prepainted.
 Locating the function scans the code twice and takes about 25 s after loading.
+
+The December 2 build outlines the element-ID read into a getter. The locator verifies its call
+with the embedded Div at wrapper+0x80 and the getter's boxed-interactivity load at Div+8 and ID
+load at +0x390. Div and Stateful<Div> now have separate prepaints, each with two vtable slots;
+each gets its own forwarding wrapper. Interactivity, element-ID encoding and recorded bounds
+offsets are unchanged.
 
 ## Interface
 

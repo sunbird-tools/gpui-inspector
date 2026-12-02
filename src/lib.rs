@@ -52,11 +52,25 @@ use crate::tree::{
 const PREPAINT_CALL: Pattern = Pattern::new("4C 8D 45 10 48 89 F1 4C 89 F2 E8");
 const CALL_AT: usize = 10;
 
+// The December 2 layout adds a shared argument before the window and moves
+// the bounds temporary to rbp+40h. Include all eight outgoing stack arguments
+// to distinguish this call from unrelated functions using the same registers.
+const PREPAINT_CALL_V2: Pattern = Pattern::new(
+   "48 89 5C 24 48 48 89 7C 24 40 44 88 44 24 38 4C 89 54 24 30 \
+    4C 89 5C 24 28 4C 89 7C 24 20 4C 8D 45 40 48 89 F1 4C 89 F2 E8",
+);
+const CALL_AT_V2: usize = 40;
+const SHARED_FRAME_V2: Pattern = Pattern::new(
+   "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 08 01 00 00 \
+    48 8D AC 24 80 00 00 00",
+);
+const SHARED_WINDOW_V2: Pattern = Pattern::new("48 8B BD 30 01 00 00");
+
 /// The shared prepaint's stack arguments, as offsets from its entry stack
 /// pointer (argument `n` sits at `8 * n`).
 const BOUNDS_ARG: usize = 5 * 8;
 const VIEW_ARG: usize = 7 * 8;
-const WINDOW_ARG: usize = 12 * 8;
+static WINDOW_ARG: AtomicUsize = AtomicUsize::new(12 * 8);
 
 #[derive(Debug, flub::Error)]
 pub enum Error {
@@ -66,6 +80,8 @@ pub enum Error {
    Pattern(usize),
    #[error("no function holds the view prepaint call")]
    Shared,
+   #[error("the shared prepaint's window argument does not match the supported layout")]
+   SharedAbi,
    #[error(transparent)]
    Hook(#[from] phoenix_hook::Error),
 }
@@ -189,7 +205,7 @@ extern "C" fn on_shared(_: usize, regs: &Regs) {
       let rsp = std::ptr::from_ref(&regs.ret).addr();
       let arg = |off: usize| win::read_usize(rsp + off);
       let (Some(bounds), Some(view), Some(window)) =
-         (arg(BOUNDS_ARG), arg(VIEW_ARG), arg(WINDOW_ARG))
+         (arg(BOUNDS_ARG), arg(VIEW_ARG), arg(WINDOW_ARG.load(Ordering::Relaxed)))
       else {
          return;
       };
@@ -245,15 +261,28 @@ fn install() -> Result<(), Error> {
       .find(|image| image.file_name().eq_ignore_ascii_case("Discord.exe"))
       .ok_or(Error::NoImage)?;
    let image = IMAGE.get_or_init(|| image);
-   let sites = image.scan(PREPAINT_CALL);
-   let [site] = sites[..] else {
+   let mut sites: Vec<_> = image.scan(PREPAINT_CALL)
+      .into_iter().map(|site| (site + CALL_AT, 12 * 8)).collect();
+   sites.extend(image.scan(PREPAINT_CALL_V2)
+      .into_iter().map(|site| (site + CALL_AT_V2, 13 * 8)));
+   let [(site, window_arg)] = sites[..] else {
       return Err(Error::Pattern(sites.len()));
    };
-   let site = site + CALL_AT;
    let shared = image.function_containing(site).ok_or(Error::Shared)?;
+   if window_arg == 13 * 8 {
+      let code = image.read(shared, 0x100).ok_or(Error::SharedAbi)?;
+      // Eight pushes and a 108h frame put rbp at entry_rsp-C8h. Loading the
+      // window from rbp+130h therefore reads entry_rsp+68h, shared argument 13.
+      if SHARED_FRAME_V2.find_in(code).first() != Some(&0)
+         || SHARED_WINDOW_V2.find_in(code).len() != 1
+      {
+         return Err(Error::SharedAbi);
+      }
+   }
    let bytes = image.read(site, 5).ok_or(Error::NoImage)?.to_vec();
    let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
    PREPAINT.store((site + 5).wrapping_add_signed(rel as isize), Ordering::Release);
+   WINDOW_ARG.store(window_arg, Ordering::Relaxed);
 
    phoenix_hook::shadowhook::init()?;
    // SAFETY: `shared` starts a function and the stub keeps its arguments.
